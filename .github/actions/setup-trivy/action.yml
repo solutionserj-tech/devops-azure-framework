@@ -8,7 +8,7 @@ inputs:
   version:
     description: Version de Trivy sin el prefijo "v".
     required: false
-    default: '0.58.1'
+    default: '0.77.0'
   install-dir:
     description: Directorio de instalacion del binario.
     required: false
@@ -41,7 +41,13 @@ runs:
         base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
         archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
 
-        curl -fsSL --retry 3 -o "${workdir}/${archive}" "${base}/${archive}"
+        # Una version inexistente devuelve 404 y `curl -f` sale con 22 sin decir
+        # por que. Se distingue ese caso para no depurar a ciegas en el runner.
+        if ! curl -fsSL --retry 3 -o "${workdir}/${archive}" "${base}/${archive}"; then
+          echo "::error::No se pudo descargar ${archive}. Comprueba que la release v${TRIVY_VERSION} de Trivy existe en https://github.com/aquasecurity/trivy/releases"
+          rm -rf "$workdir"
+          exit 1
+        fi
         curl -fsSL --retry 3 -o "${workdir}/checksums.txt" "${base}/trivy_${TRIVY_VERSION}_checksums.txt"
 
         # El checksum se verifica ANTES de descomprimir nada.

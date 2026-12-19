@@ -30,7 +30,7 @@ on:
         description: Version fijada de Trivy.
         type: string
         required: false
-        default: '0.58.1'
+        default: '0.77.0'
       upload-sarif:
         description: Subir el SARIF a Code Scanning. Desactivar si no hay GHAS.
         type: boolean

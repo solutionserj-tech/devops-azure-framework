@@ -51,6 +51,7 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 | R-006 | Un escáner que falla por causas de infraestructura dejaría el control sin reporte. | `required_controls` hace fallar el gate cuando falta el reporte de un control obligatorio. |
 | R-007 | Nuevas CVE en la imagen base pueden bloquear un release legítimo en cualquier momento. | `apk upgrade` en el build, superficie mínima (sin npm/yarn), `--ignore-unfixed` y excepciones con caducidad para lo que no tenga fix. |
 | R-008 | El despliegue, la aprobación y el rollback no se han ejecutado contra un AKS real. | Todo lo demás está verificado en local y los workflows pasan `actionlint`. Registrado como limitación explícita en el README del consumidor (P-007). |
+| R-009 | Fijar la versión de Trivy obliga a mantenerla: una versión inexistente o retirada rompe el SCA y el escaneo de imagen a la vez. | La descarga distingue el 404 y emite un `::error::` que nombra la causa en vez de un `curl 22` mudo. Pendiente de automatizar la revisión periódica del pin (P-008). |
 
 ## Pendientes
 
@@ -63,6 +64,7 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 | P-005 | Terraform opcional (+5 pts) para ACR/AKS/identidad. | Fase 9 opcional |
 | P-006 | Ejecutar el PR de demostración del bloqueo y guardar el enlace a ambos runs. | Usuario |
 | P-007 | Validar el despliegue, la aprobación y el rollback contra el AKS real. | Usuario |
+| P-008 | Automatizar la actualización del pin de Trivy (Dependabot o un job programado que compare con la última release). | Framework |
 
 Los pendientes P-001 a P-005 están cubiertos paso a paso en
 [`docs/azure-setup.md`](docs/azure-setup.md).

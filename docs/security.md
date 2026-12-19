@@ -140,7 +140,7 @@ Tras `remove`: `### Security gate — PASS` y código de salida 0.
 
 | Componente | Versión | Verificación |
 | --- | --- | --- |
-| Trivy | `0.58.1` | Checksum SHA-256 de la release oficial antes de descomprimir. |
+| Trivy | `0.77.0` | Checksum SHA-256 de la release oficial antes de descomprimir. |
 | Gitleaks | `v8.21.2` | Imagen de contenedor fijada por tag de versión. |
 | CodeQL | `github/codeql-action@v3` | Acción oficial de GitHub. |
 | `yq` | `v4.44.6` | Solo si no viene preinstalado en el runner. |

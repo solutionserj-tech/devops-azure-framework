@@ -99,7 +99,7 @@ Análisis de dependencias con Trivy en modo `fs`. Emite JSON (para el gate) y SA
 | `severity-threshold` | string | no | `CRITICAL,HIGH,MEDIUM` | Severidades reportadas. El bloqueo lo decide el gate, no este umbral. |
 | `ignore-unfixed` | boolean | no | `true` | Omitir vulnerabilidades sin fix disponible. |
 | `include-dev-dependencies` | boolean | no | `false` | Incluir dependencias de desarrollo. |
-| `trivy-version` | string | no | `0.58.1` | Versión fijada de Trivy (checksum verificado). |
+| `trivy-version` | string | no | `0.77.0` | Versión fijada de Trivy (checksum verificado). |
 | `upload-sarif` | boolean | no | `true` | Subir SARIF a Code Scanning. |
 | `artifact-name` | string | no | `sca-report` | Nombre del artefacto. |
 | `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `15` | |

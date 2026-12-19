@@ -7,12 +7,12 @@ de descomprimir**. La usan `reusable-sca.yml` (escaneo de dependencias) y `reusa
 ```yaml
 - uses: solutionserj-tech/devops-azure-framework/.github/actions/setup-trivy@v1
   with:
-    version: '0.58.1'
+    version: '0.77.0'
 ```
 
 | Input | Default | Descripción |
 | --- | --- | --- |
-| `version` | `0.58.1` | Versión de Trivy sin prefijo `v`. |
+| `version` | `0.77.0` | Versión de Trivy sin prefijo `v`. |
 | `install-dir` | `/usr/local/bin` | Destino del binario. |
 
 | Output | Descripción |
