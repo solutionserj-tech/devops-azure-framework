@@ -1,0 +1,327 @@
+# Contratos de workflows y acciones
+
+## 0. Convención de nombres y ubicación
+
+GitHub Actions exige que **todo reusable workflow viva en el nivel superior de `.github/workflows/`**;
+los subdirectorios producen `invalid value workflow reference: workflows must be defined at the top
+level of the .github/workflows/ directory`. La agrupación por dominio que plantea el plan se conserva
+mediante el prefijo del nombre de archivo:
+
+| Dominio del plan | Archivo real |
+| --- | --- |
+| `ci/` | `reusable-ci.yml` |
+| `security/` | `reusable-sast.yml`, `reusable-sca.yml`, `reusable-secrets.yml`, `reusable-security-gates.yml` |
+| `build/` | `reusable-docker-build.yml` |
+| `registry/` | `reusable-acr-publish.yml` |
+| `deployment/` | `reusable-aks-deploy.yml` |
+| `rollback/` | `reusable-aks-rollback.yml` |
+| `cd/` | `reusable-release.yml` |
+
+Referencia de consumo:
+`solutionserj-tech/devops-azure-framework/.github/workflows/<archivo>@v1`
+
+Reglas transversales de todo productor:
+
+- `on: workflow_call` exclusivamente (ningún productor se dispara solo).
+- `permissions` declarados por job, con el mínimo necesario; `id-token: write` solo donde hay OIDC.
+- `timeout-minutes` explícito en cada job.
+- `runs-on` parametrizable (`inputs.runs-on`, por defecto `ubuntu-latest`).
+- Ningún secreto se imprime; los comandos que los usan no corren con `set -x`.
+- Cada job escribe un bloque en `$GITHUB_STEP_SUMMARY` como evidencia.
+
+---
+
+## 1. `reusable-ci.yml`
+
+Checkout, setup del runtime, instalación, lint, build, pruebas unitarias e integración, cobertura.
+
+| Input | Tipo | Req. | Default | Descripción |
+| --- | --- | --- | --- | --- |
+| `runtime` | string | no | `node` | Runtime del proyecto. v1 solo soporta `node`. |
+| `runtime-version` | string | no | `22` | Versión del runtime. |
+| `working-directory` | string | no | `.` | Raíz del proyecto dentro del repo. |
+| `install-command` | string | no | `npm ci` | Instalación determinista de dependencias. |
+| `lint-command` | string | no | `npm run lint` | Lint/estilo. Vacío = omitir. |
+| `build-command` | string | no | `npm run build` | Compilación. Vacío = omitir. |
+| `test-unit-command` | string | no | `npm run test:unit` | Pruebas unitarias. |
+| `test-integration-command` | string | no | `npm run test:integration` | Pruebas de integración. |
+| `min-coverage` | number | no | `0` | Umbral de líneas %. `0` desactiva la verificación. |
+| `coverage-path` | string | no | `coverage/coverage-summary.json` | Resumen de cobertura relativo a `working-directory`. |
+| `runs-on` | string | no | `ubuntu-latest` | Runner. |
+| `timeout-minutes` | number | no | `15` | Timeout del job. |
+
+| Output | Descripción |
+| --- | --- |
+| `build-status` | `success` \| `failure`. |
+| `test-summary` | Línea legible con resultado de unit/integration. |
+| `coverage-pct` | Porcentaje de líneas cubiertas. |
+
+Secrets: ninguno. Permissions: `contents: read`.
+
+---
+
+## 2. `reusable-sast.yml`
+
+Análisis estático con CodeQL. Produce SARIF como artefacto **siempre**, y lo sube a Code Scanning solo
+si el plan lo permite (`upload-sarif`). El gate no depende de la API de Code Scanning: lee el SARIF.
+
+| Input | Tipo | Req. | Default | Descripción |
+| --- | --- | --- | --- | --- |
+| `language` | string | no | `javascript-typescript` | Lenguaje CodeQL. |
+| `source-path` | string | no | `.` | Raíz del análisis. |
+| `build-mode` | string | no | `none` | `none` \| `autobuild` \| `manual`. |
+| `runtime-version` | string | no | `22` | Node para `autobuild`/`manual`. |
+| `queries` | string | no | `security-extended` | Suite de consultas. |
+| `config-file` | string | no | `""` | Ruta a config CodeQL opcional. |
+| `upload-sarif` | boolean | no | `true` | Subir a Code Scanning (requiere GHAS en repos privados). |
+| `artifact-name` | string | no | `sast-sarif` | Nombre del artefacto. |
+| `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `20` | |
+
+| Output | Descripción |
+| --- | --- |
+| `sarif-artifact` | Nombre del artefacto con el SARIF. |
+| `findings-count` | Total de hallazgos del SARIF. |
+
+Secrets: ninguno. Permissions: `contents: read`, `security-events: write`, `actions: read`.
+
+---
+
+## 3. `reusable-sca.yml`
+
+Análisis de dependencias con Trivy en modo `fs`. Emite JSON (para el gate) y SARIF (para Code Scanning).
+
+| Input | Tipo | Req. | Default | Descripción |
+| --- | --- | --- | --- | --- |
+| `scan-path` | string | no | `.` | Ruta a escanear. |
+| `severity-threshold` | string | no | `HIGH` | Severidad mínima reportada (`CRITICAL`,`HIGH`,`MEDIUM`,`LOW`). |
+| `ignore-unfixed` | boolean | no | `true` | Omitir vulnerabilidades sin fix disponible. |
+| `trivy-version` | string | no | `0.58.1` | Versión fijada de Trivy. |
+| `upload-sarif` | boolean | no | `true` | Subir SARIF a Code Scanning. |
+| `artifact-name` | string | no | `sca-report` | Nombre del artefacto. |
+| `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `15` | |
+
+| Output | Descripción |
+| --- | --- |
+| `report-artifact` | Nombre del artefacto (`trivy-sca.json` + `trivy-sca.sarif`). |
+| `findings-count` | Vulnerabilidades por encima del umbral. |
+
+Secrets: ninguno. Permissions: `contents: read`, `security-events: write`.
+
+---
+
+## 4. `reusable-secrets.yml`
+
+Detección de secretos con Gitleaks ejecutado como contenedor fijado por versión (sin dependencia de
+licencia organizacional). En PR escanea **solo el rango de commits del PR**, de modo que todo hallazgo
+es por definición nuevo.
+
+| Input | Tipo | Req. | Default | Descripción |
+| --- | --- | --- | --- | --- |
+| `scan-mode` | string | no | `auto` | `auto` (diff en PR, full en push) \| `diff` \| `full`. |
+| `scan-path` | string | no | `.` | Ruta base. |
+| `config-path` | string | no | `""` | `.gitleaks.toml` del consumidor; vacío usa la config por defecto. |
+| `gitleaks-version` | string | no | `8.21.2` | Versión fijada. |
+| `redact` | boolean | no | `true` | Redacta el valor del secreto en el log y el reporte. |
+| `artifact-name` | string | no | `secrets-report` | Nombre del artefacto. |
+| `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `10` | |
+
+| Output | Descripción |
+| --- | --- |
+| `scan-status` | `clean` \| `findings`. |
+| `findings-count` | Nº de secretos detectados. |
+| `report-artifact` | Artefacto con `gitleaks-report.json` (redactado). |
+
+Secrets: ninguno. Permissions: `contents: read`.
+
+---
+
+## 5. `reusable-security-gates.yml`
+
+Consolida los reportes del run, aplica `policies/security-policy.yml` del framework, resta las
+excepciones vigentes del consumidor y decide bloqueo. Es el único check que debe exigirse como
+*required status check* en la protección de `main`.
+
+| Input | Tipo | Req. | Default | Descripción |
+| --- | --- | --- | --- | --- |
+| `policy-path` | string | no | `""` | Política alternativa en el consumidor. Vacío = política del framework. |
+| `exceptions-path` | string | no | `.security/exceptions.yml` | Excepciones del consumidor (opcional si no existe). |
+| `fail-on` | string | no | `""` | Sobreescribe la severidad mínima de bloqueo de la política. |
+| `artifacts-pattern` | string | no | `*-report,*-sarif` | Patrón de artefactos del run a consolidar. |
+| `ci-status` / `sast-status` / `sca-status` / `secrets-status` | string | no | `""` | Resultado de los jobs previos, para reflejarlo en el resumen. |
+| `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `10` | |
+
+| Output | Descripción |
+| --- | --- |
+| `gate-status` | `pass` \| `fail`. |
+| `blocking-count` | Hallazgos bloqueantes tras aplicar excepciones. |
+| `summary` | Resumen de una línea por control. |
+
+Secrets: ninguno. Permissions: `contents: read`, `actions: read`.
+
+---
+
+## 6. `reusable-docker-build.yml`
+
+Construye la imagen **una sola vez**, la exporta a tar OCI, la escanea con Trivy y aplica el gate de
+imagen. No publica nada. El tar viaja como artefacto para que la publicación no reconstruya.
+
+| Input | Tipo | Req. | Default | Descripción |
+| --- | --- | --- | --- | --- |
+| `context` | string | no | `.` | Contexto de build. |
+| `dockerfile` | string | no | `Dockerfile` | Ruta del Dockerfile. |
+| `image-name` | string | **sí** | — | Repositorio de la imagen, p.ej. `mibanco-api`. |
+| `image-tag` | string | **sí** | — | Tag inmutable; se espera el commit SHA. |
+| `build-args` | string | no | `""` | `KEY=VALUE` multilínea. |
+| `platforms` | string | no | `linux/amd64` | Plataformas de build. |
+| `scan-severity` | string | no | `CRITICAL,HIGH` | Severidades que evalúa el gate de imagen. |
+| `ignore-unfixed` | boolean | no | `true` | Omitir sin fix. |
+| `fail-on-findings` | boolean | no | `true` | Bloquear publicación ante hallazgos. |
+| `artifact-name` | string | no | `container-image` | Artefacto con el tar + metadatos. |
+| `artifact-retention-days` | number | no | `5` | Retención del artefacto. |
+| `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `25` | |
+
+| Output | Descripción |
+| --- | --- |
+| `image-ref` | `<image-name>:<image-tag>` local. |
+| `image-artifact` | Nombre del artefacto con `image.tar`. |
+| `local-digest` | Digest del manifiesto local (`sha256:…`). |
+| `scan-status` | `pass` \| `fail`. |
+| `findings-count` | Hallazgos por encima del umbral. |
+
+Secrets: ninguno. Permissions: `contents: read`.
+
+---
+
+## 7. `reusable-acr-publish.yml`
+
+Autentica con OIDC, carga el tar producido en el paso anterior y publica en ACR. Devuelve el digest
+real del registro, que es la referencia que se despliega.
+
+| Input | Tipo | Req. | Default | Descripción |
+| --- | --- | --- | --- | --- |
+| `acr-name` | string | **sí** | — | Nombre corto del ACR (sin `.azurecr.io`). |
+| `image-name` | string | **sí** | — | Repositorio destino. |
+| `image-tag` | string | **sí** | — | Tag inmutable (commit SHA). |
+| `additional-tags` | string | no | `""` | Tags extra separados por coma (nunca sustituyen al SHA). |
+| `image-artifact` | string | no | `container-image` | Artefacto con `image.tar`. |
+| `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `20` | |
+
+| Secret | Req. | Descripción |
+| --- | --- | --- |
+| `AZURE_CLIENT_ID` | sí | App registration federada con el repo. |
+| `AZURE_TENANT_ID` | sí | Tenant de Entra ID. |
+| `AZURE_SUBSCRIPTION_ID` | sí | Suscripción del ACR. |
+
+| Output | Descripción |
+| --- | --- |
+| `registry-image` | `<acr>.azurecr.io/<image-name>:<tag>`. |
+| `image-digest` | `sha256:…` devuelto por el registro. |
+| `image-ref` | `<acr>.azurecr.io/<image-name>@sha256:…` ← **lo que se despliega**. |
+
+Permissions: `contents: read`, `id-token: write`, `actions: read`.
+
+---
+
+## 8. `reusable-aks-deploy.yml`
+
+Declara el `environment` protegido (frontera de aprobación), despliega **por digest**, espera el
+rollout, ejecuta smoke tests y, ante fallo, hace rollback automático y re-verifica.
+
+| Input | Tipo | Req. | Default | Descripción |
+| --- | --- | --- | --- | --- |
+| `environment` | string | **sí** | — | GitHub Environment del consumidor con *required reviewers*. |
+| `aks-cluster` | string | **sí** | — | Nombre del clúster. |
+| `resource-group` | string | **sí** | — | Resource group del clúster. |
+| `namespace` | string | **sí** | — | Namespace destino. |
+| `deployment-name` | string | **sí** | — | Deployment a actualizar. |
+| `container-name` | string | no | `""` | Contenedor dentro del pod; vacío = mismo nombre que el Deployment. |
+| `image-ref` | string | **sí** | — | Referencia por digest `registry/repo@sha256:…`. |
+| `manifests-path` | string | no | `k8s` | Manifiestos a aplicar antes del `set image`. Vacío = no aplicar. |
+| `health-path` | string | no | `/health` | Ruta de readiness para el smoke test. |
+| `root-path` | string | no | `/` | Ruta raíz para el smoke test. |
+| `expected-root-body` | string | no | `Hola Mibanco Challenge` | Texto esperado en `GET /`. |
+| `service-name` | string | no | `""` | Service para el port-forward; vacío = `deployment/<deployment-name>`. |
+| `service-port` | number | no | `80` | Puerto del Service. |
+| `rollout-timeout` | string | no | `180s` | Timeout de `kubectl rollout status`. |
+| `smoke-retries` | number | no | `5` | Reintentos del smoke test (fallo transitorio de port-forward). |
+| `rollback-on-failure` | boolean | no | `true` | Rollback automático si el rollout o el smoke test fallan. |
+| `kubectl-version` | string | no | `v1.31.3` | Versión de kubectl. |
+| `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `30` | |
+
+Secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (requeridos).
+
+| Output | Descripción |
+| --- | --- |
+| `rollout-status` | `success` \| `rolled-back` \| `failure`. |
+| `previous-revision` | Revisión del Deployment antes del cambio. |
+| `deployed-revision` | Revisión resultante. |
+| `smoke-status` | `pass` \| `fail`. |
+
+Permissions: `contents: read`, `id-token: write`.
+
+---
+
+## 9. `reusable-aks-rollback.yml`
+
+Rollback manual y explícito. Acepta revisión objetivo o digest anterior; valida que el Deployment
+existe, registra el origen y destino y re-ejecuta el smoke test.
+
+| Input | Tipo | Req. | Default | Descripción |
+| --- | --- | --- | --- | --- |
+| `environment` | string | **sí** | — | Environment protegido (el rollback también se aprueba). |
+| `aks-cluster` / `resource-group` / `namespace` / `deployment-name` | string | **sí** | — | Identificación del destino. |
+| `container-name` | string | no | `""` | Contenedor a revertir cuando se usa `target-image-digest`. |
+| `target-revision` | string | no | `""` | Revisión de `kubectl rollout history`. Vacío + sin digest = revisión anterior. |
+| `target-image-ref` | string | no | `""` | Imagen anterior por digest; tiene prioridad sobre `target-revision`. |
+| `reason` | string | **sí** | — | Justificación registrada en la evidencia. |
+| `health-path` / `root-path` / `expected-root-body` / `service-name` / `service-port` | — | no | iguales a deploy | Smoke test posterior. |
+| `rollout-timeout` | string | no | `180s` | |
+| `kubectl-version` / `runs-on` / `timeout-minutes` | — | no | | |
+
+Secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`.
+
+| Output | Descripción |
+| --- | --- |
+| `rollback-status` | `success` \| `failure`. |
+| `from-revision` / `to-revision` | Trazabilidad del cambio. |
+
+Permissions: `contents: read`, `id-token: write`.
+
+---
+
+## 10. `reusable-release.yml`
+
+Orquestador de `main`: CI → build+scan de imagen → publicación en ACR → aprobación → despliegue.
+No duplica lógica; encadena los productores anteriores y propaga outputs.
+
+Inputs: unión de los inputs de `reusable-ci.yml`, `reusable-docker-build.yml`,
+`reusable-acr-publish.yml` y `reusable-aks-deploy.yml`, más:
+
+| Input | Tipo | Req. | Default | Descripción |
+| --- | --- | --- | --- | --- |
+| `skip-ci` | boolean | no | `false` | Omitir la reconstrucción/pruebas (solo para re-despliegues). |
+
+Secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`.
+
+| Output | Descripción |
+| --- | --- |
+| `image-digest` / `registry-image` / `image-ref` | Identidad de lo publicado. |
+| `rollout-status` / `deployed-revision` | Resultado del despliegue. |
+
+Permissions del job llamador: `contents: read`, `id-token: write`, `actions: read`.
+
+---
+
+## 11. Composite actions
+
+| Acción | Responsabilidad | Inputs principales | Outputs |
+| --- | --- | --- | --- |
+| `actions/setup-node` | Setup de Node con caché npm e instalación determinista. | `node-version`, `working-directory`, `install-command`, `cache` | `cache-hit` |
+| `actions/docker-build` | Buildx + build multistage + export a tar OCI + metadatos. | `context`, `dockerfile`, `image-ref`, `build-args`, `platforms`, `output-tar` | `image-ref`, `tar-path`, `local-digest` |
+| `actions/kubectl-setup` | Instala kubectl fijado y configura contexto/namespace de AKS. | `kubectl-version`, `aks-cluster`, `resource-group`, `namespace` | `context-name` |
+| `actions/security-gate` | Evalúa reportes contra política + excepciones y decide bloqueo. | `reports-dir`, `policy-path`, `exceptions-path`, `fail-on`, `fail-build` | `gate-status`, `blocking-count`, `report-path` |
+| `actions/smoke-test` | Port-forward al Service y verificación de `/health` y `/`. | `namespace`, `target`, `port`, `health-path`, `root-path`, `expected-body`, `retries` | `smoke-status` |
+
+> El plan menciona tres composite actions; se añaden `security-gate` y `smoke-test` porque ambas
+> lógicas se usan desde más de un workflow (PR y release; deploy y rollback) y mantenerlas duplicadas
+> contradiría el principio de no duplicar YAML. Registrado en `DECISIONS.md` (D-004).

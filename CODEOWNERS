@@ -1,0 +1,5 @@
+# Propietarios del framework productor.
+# Todo cambio en workflows o políticas requiere revisión del equipo de plataforma.
+*                       @solutionserj-tech/platform
+/.github/workflows/     @solutionserj-tech/platform
+/policies/              @solutionserj-tech/platform

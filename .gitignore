@@ -1,0 +1,22 @@
+# Node
+node_modules/
+dist/
+coverage/
+*.log
+
+# Reportes de seguridad generados en CI
+.artifacts/
+*.sarif
+trivy-*.json
+gitleaks-report.json
+
+# Entorno local
+.env
+.env.*
+!.env.example
+
+# Editores / SO
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
