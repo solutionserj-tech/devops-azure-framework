@@ -26,7 +26,13 @@ const POLICY = {
   },
 };
 
-function runGate({ fixture, exceptions = { version: 1, exceptions: [] }, policy = POLICY, today = '2026-12-18' }) {
+function runGate({
+  fixture,
+  exceptions = { version: 1, exceptions: [] },
+  policy = POLICY,
+  today = '2026-12-18',
+  controls = '',
+}) {
   const workdir = mkdtempSync(join(tmpdir(), 'gate-'));
   const outputJson = join(workdir, 'gate-report.json');
   const result = spawnSync(process.execPath, [GATE], {
@@ -35,6 +41,7 @@ function runGate({ fixture, exceptions = { version: 1, exceptions: [] }, policy 
       ...process.env,
       GITHUB_OUTPUT: join(workdir, 'github_output'),
       REPORTS_DIR: join(here, 'fixtures', fixture),
+      CONTROLS: controls,
       POLICY_JSON: JSON.stringify(policy),
       EXCEPTIONS_JSON: JSON.stringify(exceptions),
       FAIL_ON_OVERRIDE: '',
@@ -169,4 +176,33 @@ test('el reporte expone totales y umbral por control', () => {
   assert.equal(report.byControl.sast.threshold, 'high');
   assert.equal(report.totals.findings, 5);
   assert.equal(report.totals.blocking, 3);
+});
+
+test('CONTROLS acota el alcance: solo se evalua el control de imagen', () => {
+  const { status, report } = runGate({
+    fixture: 'image-only',
+    controls: 'image',
+    policy: { ...POLICY, required_controls: ['image'] },
+  });
+  assert.equal(status, 1);
+  assert.deepEqual(report.controls, ['image']);
+  assert.equal(report.byControl.image.total, 2);
+  assert.equal(report.byControl.image.blocking, 1); // HIGH bloquea, LOW no
+  assert.equal(report.byControl.sast, undefined);
+});
+
+test('CONTROLS ignora los hallazgos de controles fuera de alcance', () => {
+  const { status, report } = runGate({
+    fixture: 'dirty',
+    controls: 'image',
+    policy: { ...POLICY, required_controls: [] },
+  });
+  assert.equal(status, 0);
+  assert.equal(report.totals.findings, 0);
+});
+
+test('CONTROLS con un valor desconocido es un error de configuracion', () => {
+  const { status, report } = runGate({ fixture: 'clean', controls: 'inexistente' });
+  assert.equal(status, 1);
+  assert.match(report.configErrors.join(' '), /control desconocido/);
 });

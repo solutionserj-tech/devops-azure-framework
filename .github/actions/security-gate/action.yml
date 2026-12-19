@@ -20,6 +20,12 @@ inputs:
       que no hay excepciones.
     required: false
     default: .security/exceptions.yml
+  controls:
+    description: >-
+      Controles a evaluar, separados por coma (sast, sca, secrets, image).
+      Vacio evalua todos. Acota tambien `required_controls` de la politica.
+    required: false
+    default: ''
   fail-on:
     description: >-
       Sobreescribe el umbral de la politica para todos los controles
@@ -113,6 +119,7 @@ runs:
       shell: bash
       env:
         REPORTS_DIR: ${{ inputs.reports-dir }}
+        CONTROLS: ${{ inputs.controls }}
         FAIL_ON_OVERRIDE: ${{ inputs.fail-on }}
         OUTPUT_JSON: ${{ inputs.output-json }}
         SUMMARY_MD: ${{ inputs.summary-md }}

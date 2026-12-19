@@ -1,0 +1,92 @@
+name: Kubectl Setup
+description: >-
+  Instala kubectl y kubelogin con version fijada y configura el contexto de un
+  cluster AKS en el namespace indicado. Asume que `azure/login` ya establecio la
+  sesion OIDC: esta accion nunca maneja credenciales.
+
+inputs:
+  kubectl-version:
+    description: Version de kubectl a instalar.
+    required: false
+    default: v1.31.3
+  kubelogin-version:
+    description: Version de kubelogin, necesaria en clusteres integrados con Entra ID.
+    required: false
+    default: v0.1.4
+  aks-cluster:
+    description: Nombre del cluster AKS.
+    required: true
+  resource-group:
+    description: Resource group que contiene el cluster.
+    required: true
+  namespace:
+    description: Namespace que queda como predeterminado del contexto.
+    required: true
+  admin-credentials:
+    description: >-
+      Usar credenciales de administrador del cluster. Por defecto false: el
+      acceso debe venir del rol minimo asignado a la identidad federada.
+    required: false
+    default: 'false'
+
+outputs:
+  context-name:
+    description: Nombre del contexto de kubectl configurado.
+    value: ${{ steps.credentials.outputs.context-name }}
+
+runs:
+  using: composite
+  steps:
+    # kubectl y kubelogin se instalan con las acciones oficiales de Azure y
+    # Kubernetes, fijadas por tag mayor. Es la fuente de primera parte para
+    # ambos binarios.
+    - name: Instalar kubectl ${{ inputs.kubectl-version }}
+      uses: azure/setup-kubectl@v4
+      with:
+        version: ${{ inputs.kubectl-version }}
+
+    - name: Instalar kubelogin ${{ inputs.kubelogin-version }}
+      uses: azure/use-kubelogin@v1
+      with:
+        kubelogin-version: ${{ inputs.kubelogin-version }}
+
+    - name: Obtener credenciales de AKS
+      id: credentials
+      shell: bash
+      env:
+        AKS_CLUSTER: ${{ inputs.aks-cluster }}
+        RESOURCE_GROUP: ${{ inputs.resource-group }}
+        NAMESPACE: ${{ inputs.namespace }}
+        ADMIN: ${{ inputs.admin-credentials }}
+      run: |
+        set -euo pipefail
+
+        args=(aks get-credentials
+              --resource-group "$RESOURCE_GROUP"
+              --name "$AKS_CLUSTER"
+              --overwrite-existing
+              --only-show-errors)
+        if [ "$ADMIN" = "true" ]; then
+          echo "::warning::Usando credenciales de administrador del cluster. Prefiere el rol minimo sobre el namespace."
+          args+=(--admin)
+        fi
+
+        az "${args[@]}"
+
+        # En clusteres integrados con Entra ID el kubeconfig trae un exec
+        # provider; kubelogin lo convierte para reutilizar la sesion de az.
+        if grep -q "exec:" "${HOME}/.kube/config"; then
+          echo "Kubeconfig con exec provider: convirtiendo con kubelogin."
+          kubelogin convert-kubeconfig -l azurecli
+        else
+          echo "Kubeconfig sin exec provider: no requiere conversion."
+        fi
+
+        kubectl config set-context --current --namespace="$NAMESPACE"
+        context="$(kubectl config current-context)"
+        echo "context-name=${context}" >> "$GITHUB_OUTPUT"
+
+        # Verificacion de acceso. No se imprime el kubeconfig ni ningun token.
+        kubectl version --client --output=yaml | head -5
+        kubectl get namespace "$NAMESPACE" --no-headers
+        echo "Contexto activo: ${context} (namespace ${NAMESPACE})"

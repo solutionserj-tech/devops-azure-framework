@@ -1,0 +1,24 @@
+# OPCIONAL — no se aplica por defecto.
+# Requiere metrics-server en el cluster. Si se aplica, deja de tener sentido
+# fijar `replicas` en el Deployment: el HPA pasa a gobernar ese campo.
+#   kubectl apply -f k8s/optional/hpa.yaml -n <namespace>
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ${APP_NAME}
+  labels:
+    app.kubernetes.io/name: ${APP_NAME}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: ${APP_NAME}
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

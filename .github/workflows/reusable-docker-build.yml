@@ -1,0 +1,272 @@
+name: Reusable Docker Build
+
+# Construye la imagen UNA sola vez, la escanea con Trivy y aplica el gate de
+# imagen. No publica nada: deja el tar OCI como artefacto para que el job de
+# publicacion lo empuje sin reconstruir.
+
+on:
+  workflow_call:
+    inputs:
+      context:
+        description: Contexto de build.
+        type: string
+        required: false
+        default: '.'
+      dockerfile:
+        description: Ruta del Dockerfile.
+        type: string
+        required: false
+        default: Dockerfile
+      image-name:
+        description: Repositorio de la imagen, p.ej. mibanco-api.
+        type: string
+        required: true
+      image-tag:
+        description: Tag inmutable. Se espera el commit SHA.
+        type: string
+        required: true
+      app-version:
+        description: Version de la aplicacion, inyectada como build-arg y label OCI.
+        type: string
+        required: false
+        default: ''
+      extra-build-args:
+        description: Build args adicionales en formato KEY=VALUE, uno por linea.
+        type: string
+        required: false
+        default: ''
+      platforms:
+        description: Plataforma de build (una sola).
+        type: string
+        required: false
+        default: linux/amd64
+      scan-severity:
+        description: Severidades que Trivy reporta sobre la imagen.
+        type: string
+        required: false
+        default: 'CRITICAL,HIGH,MEDIUM'
+      ignore-unfixed:
+        description: Omitir vulnerabilidades sin version corregida.
+        type: boolean
+        required: false
+        default: true
+      trivy-version:
+        description: Version fijada de Trivy.
+        type: string
+        required: false
+        default: '0.58.1'
+      fail-on-findings:
+        description: Bloquear la publicacion ante hallazgos bloqueantes del gate de imagen.
+        type: boolean
+        required: false
+        default: true
+      exceptions-path:
+        description: Excepciones del consumidor aplicables al control `image`.
+        type: string
+        required: false
+        default: .security/exceptions.yml
+      artifact-name:
+        description: Artefacto con el tar de la imagen y sus metadatos.
+        type: string
+        required: false
+        default: container-image
+      scan-artifact-name:
+        description: Artefacto con los reportes del escaneo de imagen.
+        type: string
+        required: false
+        default: image-scan-report
+      artifact-retention-days:
+        type: number
+        required: false
+        default: 5
+      runs-on:
+        type: string
+        required: false
+        default: ubuntu-latest
+      timeout-minutes:
+        type: number
+        required: false
+        default: 25
+    outputs:
+      image-ref:
+        description: Referencia local construida (nombre:tag).
+        value: ${{ jobs.build.outputs.image-ref }}
+      image-artifact:
+        description: Artefacto que contiene image.tar.
+        value: ${{ jobs.build.outputs.image-artifact }}
+      image-id:
+        description: ID del manifiesto local.
+        value: ${{ jobs.build.outputs.image-id }}
+      scan-status:
+        description: 'pass | fail'
+        value: ${{ jobs.build.outputs.scan-status }}
+      findings-count:
+        description: Hallazgos normalizados del escaneo de imagen.
+        value: ${{ jobs.build.outputs.findings-count }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build y escaneo de imagen
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    outputs:
+      image-ref: ${{ steps.vars.outputs.image-ref }}
+      image-artifact: ${{ inputs.artifact-name }}
+      image-id: ${{ steps.build.outputs.image-id }}
+      scan-status: ${{ steps.gate.outputs.gate-status }}
+      findings-count: ${{ steps.gate.outputs.findings-count }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Preparar referencias y metadatos
+        id: vars
+        shell: bash
+        env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+          IMAGE_TAG: ${{ inputs.image-tag }}
+          APP_VERSION: ${{ inputs.app-version }}
+          EXTRA_BUILD_ARGS: ${{ inputs.extra-build-args }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$IMAGE_TAG" ]; then
+            echo "::error::image-tag vacio. Se espera un tag inmutable (commit SHA)."
+            exit 1
+          fi
+
+          version="${APP_VERSION:-$IMAGE_TAG}"
+          build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          {
+            echo "image-ref=${IMAGE_NAME}:${IMAGE_TAG}"
+            echo "build-date=${build_date}"
+            echo 'build-args<<__EOF__'
+            echo "APP_VERSION=${version}"
+            echo "COMMIT_SHA=${COMMIT_SHA}"
+            echo "BUILD_DATE=${build_date}"
+            if [ -n "$EXTRA_BUILD_ARGS" ]; then echo "$EXTRA_BUILD_ARGS"; fi
+            echo '__EOF__'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Construir imagen
+        id: build
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/docker-build@v1
+        with:
+          context: ${{ inputs.context }}
+          dockerfile: ${{ inputs.dockerfile }}
+          image-ref: ${{ steps.vars.outputs.image-ref }}
+          platforms: ${{ inputs.platforms }}
+          build-args: ${{ steps.vars.outputs.build-args }}
+          output-tar: image.tar
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ steps.vars.outputs.build-date }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Instalar Trivy
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/setup-trivy@v1
+        with:
+          version: ${{ inputs.trivy-version }}
+
+      - name: Escanear imagen
+        id: scan
+        shell: bash
+        env:
+          IMAGE_REF: ${{ steps.vars.outputs.image-ref }}
+          SEVERITY: ${{ inputs.scan-severity }}
+          IGNORE_UNFIXED: ${{ inputs.ignore-unfixed }}
+        run: |
+          set -euo pipefail
+          mkdir -p reports/image-scan
+
+          args=(image --scanners vuln --severity "$SEVERITY" --no-progress)
+          if [ "$IGNORE_UNFIXED" = "true" ]; then args+=(--ignore-unfixed); fi
+
+          trivy "${args[@]}" --format json  --output reports/image-scan/trivy-image.json  "$IMAGE_REF"
+          trivy "${args[@]}" --format table --output reports/image-scan/trivy-image.txt   "$IMAGE_REF"
+
+          echo "::group::Resultado del escaneo"
+          cat reports/image-scan/trivy-image.txt
+          echo "::endgroup::"
+
+      - name: Gate de imagen
+        id: gate
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/security-gate@v1
+        with:
+          reports-dir: reports
+          controls: image
+          exceptions-path: ${{ inputs.exceptions-path }}
+          fail-build: ${{ inputs.fail-on-findings }}
+          output-json: reports/image-scan/image-gate-report.json
+          summary-md: reports/image-scan/image-gate-summary.md
+
+      - name: Registrar metadatos de la imagen
+        if: always()
+        shell: bash
+        env:
+          IMAGE_REF: ${{ steps.vars.outputs.image-ref }}
+          IMAGE_ID: ${{ steps.build.outputs.image-id }}
+          SIZE_BYTES: ${{ steps.build.outputs.size-bytes }}
+          BUILD_DATE: ${{ steps.vars.outputs.build-date }}
+          GATE_STATUS: ${{ steps.gate.outputs.gate-status }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          cat > image-metadata.json <<JSON
+          {
+            "imageRef": "${IMAGE_REF}",
+            "imageId": "${IMAGE_ID}",
+            "sizeBytes": "${SIZE_BYTES}",
+            "buildDate": "${BUILD_DATE}",
+            "commit": "${GITHUB_SHA}",
+            "repository": "${REPO}",
+            "runId": "${RUN_ID}",
+            "runUrl": "${SERVER_URL}/${REPO}/actions/runs/${RUN_ID}",
+            "imageGateStatus": "${GATE_STATUS}"
+          }
+          JSON
+          cat image-metadata.json
+
+          {
+            echo "### Imagen construida"
+            echo ""
+            echo "| Campo | Valor |"
+            echo "| --- | --- |"
+            echo "| Referencia local | \`${IMAGE_REF}\` |"
+            echo "| ID del manifiesto | \`${IMAGE_ID}\` |"
+            echo "| Tamano | ${SIZE_BYTES} bytes |"
+            echo "| Gate de imagen | **${GATE_STATUS}** |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar reportes del escaneo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.scan-artifact-name }}
+          path: reports/image-scan
+          retention-days: 30
+          if-no-files-found: warn
+
+      # El tar solo se publica si el gate de imagen paso: una imagen que no
+      # supera el gate no debe llegar al job de publicacion.
+      - name: Publicar imagen como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: |
+            image.tar
+            image-metadata.json
+          retention-days: ${{ inputs.artifact-retention-days }}
+          if-no-files-found: error

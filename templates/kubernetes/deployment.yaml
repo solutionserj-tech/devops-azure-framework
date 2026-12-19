@@ -1,0 +1,114 @@
+# Las variables ${...} las sustituye reusable-aks-deploy.yml con envsubst antes
+# de aplicar, limitando la expansion a la lista explicita de variables.
+# IMAGE_REF llega SIEMPRE como referencia por digest (registro/repo@sha256:...),
+# nunca como tag: se despliega exactamente la imagen escaneada y aprobada.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${APP_NAME}
+  labels:
+    app.kubernetes.io/name: ${APP_NAME}
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: ${PROJECT_NAME}
+    app.kubernetes.io/version: "${APP_VERSION}"
+    app.kubernetes.io/managed-by: github-actions
+  annotations:
+    # Trazabilidad: desde el cluster se puede volver al commit, al run y al digest.
+    ${PROJECT_DOMAIN}/commit: "${COMMIT_SHA}"
+    ${PROJECT_DOMAIN}/image-digest: "${IMAGE_DIGEST}"
+    ${PROJECT_DOMAIN}/run-url: "${RUN_URL}"
+    ${PROJECT_DOMAIN}/deployed-at: "${DEPLOYED_AT}"
+    ${PROJECT_DOMAIN}/deployed-by: "${DEPLOYED_BY}"
+spec:
+  replicas: 2
+  revisionHistoryLimit: 10
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ${APP_NAME}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ${APP_NAME}
+        app.kubernetes.io/component: api
+        app.kubernetes.io/version: "${APP_VERSION}"
+      annotations:
+        ${PROJECT_DOMAIN}/commit: "${COMMIT_SHA}"
+    spec:
+      # 30s de margen para que el apagado ordenado del servidor termine las
+      # peticiones en vuelo antes de que kubelet envie SIGKILL.
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${APP_NAME}
+          image: "${IMAGE_REF}"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "3000"
+            - name: SERVICE_NAME
+              value: ${APP_NAME}
+            - name: APP_VERSION
+              value: "${APP_VERSION}"
+            - name: COMMIT_SHA
+              value: "${COMMIT_SHA}"
+            - name: NODE_ENV
+              value: production
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          # startupProbe cubre el arranque lento sin obligar a relajar los
+          # umbrales de liveness durante toda la vida del pod.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 2
+            failureThreshold: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            # readOnlyRootFilesystem obliga a montar /tmp como volumen efimero.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

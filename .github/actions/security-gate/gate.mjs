@@ -10,6 +10,7 @@
  *   REPORTS_DIR      directorio con los artefactos descargados del run
  *   POLICY_JSON      politica ya convertida a JSON
  *   EXCEPTIONS_JSON  excepciones del consumidor en JSON (opcional)
+ *   CONTROLS         lista separada por comas de controles a evaluar; vacio = todos
  *   FAIL_ON_OVERRIDE severidad que sobreescribe la politica para todos los controles
  *   OUTPUT_JSON      ruta del reporte consolidado a escribir
  *   SUMMARY_MD       ruta del resumen markdown a escribir
@@ -29,10 +30,30 @@ const FAIL_BUILD = (env.FAIL_BUILD || 'true') === 'true';
 const policy = JSON.parse(env.POLICY_JSON || '{}');
 const exceptionsDoc = env.EXCEPTIONS_JSON ? JSON.parse(env.EXCEPTIONS_JSON) : { exceptions: [] };
 
-const SEVERITY_ORDER = policy.severity_order || ['unknown', 'low', 'medium', 'high', 'critical'];
-const CONTROLS = ['sast', 'sca', 'secrets', 'image'];
-
 const configErrors = [];
+
+const SEVERITY_ORDER = policy.severity_order || ['unknown', 'low', 'medium', 'high', 'critical'];
+const ALL_CONTROLS = ['sast', 'sca', 'secrets', 'image'];
+
+/**
+ * Un run puede evaluar solo una parte de los controles: el gate de imagen en
+ * `main` no vuelve a ejecutar SAST ni SCA del codigo fuente. CONTROLS acota el
+ * alcance para que `required_controls` no exija reportes que no corresponden a
+ * esa etapa.
+ */
+const scope = (env.CONTROLS || '')
+  .split(',')
+  .map((c) => c.trim().toLowerCase())
+  .filter(Boolean);
+
+for (const control of scope) {
+  if (!ALL_CONTROLS.includes(control)) {
+    configErrors.push(`CONTROLS incluye un control desconocido: '${control}'.`);
+  }
+}
+
+const CONTROLS = scope.length > 0 ? ALL_CONTROLS.filter((c) => scope.includes(c)) : ALL_CONTROLS;
+const inScope = (control) => CONTROLS.includes(control);
 
 function rank(severity) {
   const index = SEVERITY_ORDER.indexOf(String(severity).toLowerCase());
@@ -231,20 +252,22 @@ function matchingException(finding) {
 // Evaluacion
 // ---------------------------------------------------------------------------
 
-const evaluated = findings.map((finding) => {
-  const exception = matchingException(finding);
-  const wouldBlock = blocksAt(finding.control)(finding.severity);
-  return {
-    ...finding,
-    blocking: wouldBlock && !exception,
-    suppressedBy: exception ? exception.id : null,
-  };
-});
+const evaluated = findings
+  .filter((finding) => inScope(finding.control))
+  .map((finding) => {
+    const exception = matchingException(finding);
+    const wouldBlock = blocksAt(finding.control)(finding.severity);
+    return {
+      ...finding,
+      blocking: wouldBlock && !exception,
+      suppressedBy: exception ? exception.id : null,
+    };
+  });
 
 const blocking = evaluated.filter((f) => f.blocking);
 const suppressed = evaluated.filter((f) => f.suppressedBy);
 
-for (const control of policy.required_controls || []) {
+for (const control of (policy.required_controls || []).filter(inScope)) {
   if (!controlsSeen.has(control)) {
     configErrors.push(
       `Falta el reporte del control obligatorio '${control}'. Un control que no se ejecuto no es un control que paso.`,
@@ -270,6 +293,7 @@ const report = {
   status,
   generatedAt: new Date().toISOString(),
   policy: policy.metadata?.name || 'unknown',
+  controls: CONTROLS,
   totals: {
     findings: evaluated.length,
     blocking: blocking.length,

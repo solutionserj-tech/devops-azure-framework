@@ -1,0 +1,179 @@
+name: Smoke Test
+description: >-
+  Valida un servicio desplegado en Kubernetes a traves de un port-forward:
+  GET /health debe responder 200 y GET / debe contener el texto esperado.
+  No requiere Ingress publico ni salida a internet desde el cluster.
+
+inputs:
+  namespace:
+    description: Namespace del recurso objetivo.
+    required: true
+  target:
+    description: Objetivo del port-forward, p.ej. `service/mibanco-api` o `deployment/mibanco-api`.
+    required: true
+  port:
+    description: Puerto remoto del objetivo.
+    required: false
+    default: '80'
+  local-port:
+    description: Puerto local del port-forward.
+    required: false
+    default: '18080'
+  health-path:
+    description: Ruta de salud que debe devolver HTTP 200.
+    required: false
+    default: /health
+  root-path:
+    description: Ruta raiz cuyo contenido se compara.
+    required: false
+    default: /
+  expected-body:
+    description: Texto que debe contener la respuesta de root-path.
+    required: false
+    default: Hola Mibanco Challenge
+  retries:
+    description: Numero de intentos del smoke test completo.
+    required: false
+    default: '5'
+  retry-delay:
+    description: Segundos de espera entre intentos.
+    required: false
+    default: '6'
+  fail-build:
+    description: Terminar con error si el smoke test no pasa.
+    required: false
+    default: 'true'
+
+outputs:
+  smoke-status:
+    description: 'pass | fail'
+    value: ${{ steps.smoke.outputs.smoke-status }}
+  attempts:
+    description: Numero de intentos consumidos.
+    value: ${{ steps.smoke.outputs.attempts }}
+
+runs:
+  using: composite
+  steps:
+    - name: Smoke test
+      id: smoke
+      shell: bash
+      env:
+        NAMESPACE: ${{ inputs.namespace }}
+        TARGET: ${{ inputs.target }}
+        PORT: ${{ inputs.port }}
+        LOCAL_PORT: ${{ inputs.local-port }}
+        HEALTH_PATH: ${{ inputs.health-path }}
+        ROOT_PATH: ${{ inputs.root-path }}
+        EXPECTED_BODY: ${{ inputs.expected-body }}
+        RETRIES: ${{ inputs.retries }}
+        RETRY_DELAY: ${{ inputs.retry-delay }}
+        FAIL_BUILD: ${{ inputs.fail-build }}
+      run: |
+        set -uo pipefail
+
+        base="http://127.0.0.1:${LOCAL_PORT}"
+        status="fail"
+        attempt=0
+        last_error=""
+
+        cleanup() {
+          if [ -n "${pf_pid:-}" ] && kill -0 "$pf_pid" 2>/dev/null; then
+            kill "$pf_pid" 2>/dev/null || true
+            wait "$pf_pid" 2>/dev/null || true
+          fi
+        }
+        trap cleanup EXIT
+
+        # Los reintentos cubren unicamente fallos transitorios del port-forward
+        # (operacion idempotente de solo lectura). Un 404 o un cuerpo que no
+        # coincide NO se reintenta indefinidamente: es un fallo real del deploy.
+        while [ "$attempt" -lt "$RETRIES" ]; do
+          attempt=$((attempt + 1))
+          echo "::group::Intento ${attempt}/${RETRIES}"
+
+          kubectl port-forward "$TARGET" "${LOCAL_PORT}:${PORT}" -n "$NAMESPACE" >/tmp/port-forward.log 2>&1 &
+          pf_pid=$!
+
+          ready=false
+          for _ in $(seq 1 20); do
+            if curl -fsS -o /dev/null --max-time 2 "${base}${HEALTH_PATH}" 2>/dev/null; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$pf_pid" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$ready" != "true" ]; then
+            last_error="no se pudo establecer el port-forward contra ${TARGET}"
+            echo "$last_error"
+            cat /tmp/port-forward.log || true
+            cleanup
+            echo "::endgroup::"
+            sleep "$RETRY_DELAY"
+            continue
+          fi
+
+          health_code="$(curl -s -o /tmp/health.json -w '%{http_code}' --max-time 10 "${base}${HEALTH_PATH}")"
+          root_code="$(curl -s -o /tmp/root.txt -w '%{http_code}' --max-time 10 "${base}${ROOT_PATH}")"
+
+          echo "GET ${HEALTH_PATH} -> ${health_code}"
+          echo "GET ${ROOT_PATH} -> ${root_code}"
+
+          ok=true
+          if [ "$health_code" != "200" ]; then
+            last_error="${HEALTH_PATH} devolvio ${health_code}, se esperaba 200"
+            ok=false
+          elif [ "$root_code" != "200" ]; then
+            last_error="${ROOT_PATH} devolvio ${root_code}, se esperaba 200"
+            ok=false
+          elif ! grep -qF -- "$EXPECTED_BODY" /tmp/root.txt; then
+            last_error="${ROOT_PATH} no contiene el texto esperado"
+            ok=false
+            echo "Cuerpo recibido (primeros 200 caracteres):"
+            head -c 200 /tmp/root.txt
+            echo ""
+          fi
+
+          if [ "$ok" = "true" ]; then
+            echo "Cuerpo de ${HEALTH_PATH}:"
+            head -c 400 /tmp/health.json
+            echo ""
+            status="pass"
+            cleanup
+            echo "::endgroup::"
+            break
+          fi
+
+          echo "$last_error"
+          cleanup
+          echo "::endgroup::"
+          sleep "$RETRY_DELAY"
+        done
+
+        {
+          echo "smoke-status=${status}"
+          echo "attempts=${attempt}"
+        } >> "$GITHUB_OUTPUT"
+
+        {
+          echo "### Smoke test"
+          echo ""
+          echo "| Comprobacion | Resultado |"
+          echo "| --- | --- |"
+          echo "| \`GET ${HEALTH_PATH}\` devuelve 200 | ${status} |"
+          echo "| \`GET ${ROOT_PATH}\` contiene \"${EXPECTED_BODY}\" | ${status} |"
+          echo "| Intentos | ${attempt}/${RETRIES} |"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        if [ "$status" != "pass" ]; then
+          echo "::error::Smoke test fallido tras ${attempt} intento(s): ${last_error}"
+          if [ "$FAIL_BUILD" = "true" ]; then
+            exit 1
+          fi
+        fi
+
+        echo "Smoke test ${status} tras ${attempt} intento(s)."

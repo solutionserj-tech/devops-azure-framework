@@ -1,0 +1,313 @@
+name: Reusable Release
+
+# Orquestador de main: CI -> build + escaneo de imagen -> publicacion en ACR
+# -> APROBACION -> despliegue en AKS -> smoke test -> rollback si falla.
+#
+# No duplica logica: encadena los productores y propaga sus outputs. La
+# aprobacion sigue siendo visible porque vive dentro de reusable-aks-deploy.yml,
+# que declara el GitHub Environment protegido del repositorio consumidor.
+
+on:
+  workflow_call:
+    inputs:
+      # --- CI -------------------------------------------------------------
+      skip-ci:
+        description: Omitir la reconstruccion y las pruebas. Solo para re-despliegues.
+        type: boolean
+        required: false
+        default: false
+      runtime-version:
+        type: string
+        required: false
+        default: '22'
+      working-directory:
+        type: string
+        required: false
+        default: '.'
+      min-coverage:
+        type: number
+        required: false
+        default: 0
+      typecheck-command:
+        type: string
+        required: false
+        default: ''
+
+      # --- Imagen ---------------------------------------------------------
+      context:
+        type: string
+        required: false
+        default: '.'
+      dockerfile:
+        type: string
+        required: false
+        default: Dockerfile
+      image-name:
+        description: Repositorio de la imagen dentro del registro.
+        type: string
+        required: true
+      image-tag:
+        description: Tag inmutable. Por defecto el commit SHA del run.
+        type: string
+        required: false
+        default: ''
+      app-version:
+        type: string
+        required: false
+        default: ''
+      scan-severity:
+        type: string
+        required: false
+        default: 'CRITICAL,HIGH,MEDIUM'
+      fail-on-image-findings:
+        type: boolean
+        required: false
+        default: true
+      exceptions-path:
+        type: string
+        required: false
+        default: .security/exceptions.yml
+
+      # --- ACR ------------------------------------------------------------
+      acr-name:
+        description: Nombre corto del Azure Container Registry.
+        type: string
+        required: true
+      additional-tags:
+        type: string
+        required: false
+        default: ''
+
+      # --- AKS ------------------------------------------------------------
+      environment:
+        description: GitHub Environment protegido que exige la aprobacion.
+        type: string
+        required: true
+      aks-cluster:
+        type: string
+        required: true
+      resource-group:
+        type: string
+        required: true
+      namespace:
+        type: string
+        required: true
+      deployment-name:
+        type: string
+        required: true
+      container-name:
+        type: string
+        required: false
+        default: ''
+      manifests-path:
+        type: string
+        required: false
+        default: k8s
+      service-name:
+        type: string
+        required: false
+        default: ''
+      service-port:
+        type: string
+        required: false
+        default: '80'
+      health-path:
+        type: string
+        required: false
+        default: /health
+      root-path:
+        type: string
+        required: false
+        default: /
+      expected-root-body:
+        type: string
+        required: false
+        default: Hola Mibanco Challenge
+      rollout-timeout:
+        type: string
+        required: false
+        default: 180s
+      rollback-on-failure:
+        type: boolean
+        required: false
+        default: true
+      runs-on:
+        type: string
+        required: false
+        default: ubuntu-latest
+    secrets:
+      AZURE_CLIENT_ID:
+        required: true
+      AZURE_TENANT_ID:
+        required: true
+      AZURE_SUBSCRIPTION_ID:
+        required: true
+    outputs:
+      image-digest:
+        value: ${{ jobs.publish.outputs.image-digest }}
+      registry-image:
+        value: ${{ jobs.publish.outputs.registry-image }}
+      image-ref:
+        value: ${{ jobs.publish.outputs.image-ref }}
+      rollout-status:
+        value: ${{ jobs.deploy.outputs.rollout-status }}
+      deployed-revision:
+        value: ${{ jobs.deploy.outputs.deployed-revision }}
+
+permissions:
+  contents: read
+
+jobs:
+  # El tag inmutable se resuelve una sola vez y lo comparten build, publish y
+  # deploy, para que no haya forma de que difieran entre etapas.
+  prepare:
+    name: Preparar release
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      image-tag: ${{ steps.tag.outputs.image-tag }}
+    steps:
+      - name: Resolver tag inmutable
+        id: tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.image-tag }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-$GITHUB_SHA}"
+          echo "image-tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Tag inmutable del release: ${tag}"
+
+  ci:
+    name: CI
+    if: ${{ !inputs.skip-ci }}
+    uses: solutionserj-tech/devops-azure-framework/.github/workflows/reusable-ci.yml@v1
+    permissions:
+      contents: read
+    with:
+      runtime-version: ${{ inputs.runtime-version }}
+      working-directory: ${{ inputs.working-directory }}
+      typecheck-command: ${{ inputs.typecheck-command }}
+      min-coverage: ${{ inputs.min-coverage }}
+      runs-on: ${{ inputs.runs-on }}
+
+  build:
+    name: Build y escaneo de imagen
+    needs: [prepare, ci]
+    # skipped cuando skip-ci es true; success en el flujo normal.
+    if: ${{ always() && needs.prepare.result == 'success' && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
+    uses: solutionserj-tech/devops-azure-framework/.github/workflows/reusable-docker-build.yml@v1
+    permissions:
+      contents: read
+    with:
+      context: ${{ inputs.context }}
+      dockerfile: ${{ inputs.dockerfile }}
+      image-name: ${{ inputs.image-name }}
+      image-tag: ${{ needs.prepare.outputs.image-tag }}
+      app-version: ${{ inputs.app-version }}
+      scan-severity: ${{ inputs.scan-severity }}
+      fail-on-findings: ${{ inputs.fail-on-image-findings }}
+      exceptions-path: ${{ inputs.exceptions-path }}
+      runs-on: ${{ inputs.runs-on }}
+
+  publish:
+    name: Publicar en ACR
+    needs: [prepare, build]
+    uses: solutionserj-tech/devops-azure-framework/.github/workflows/reusable-acr-publish.yml@v1
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    with:
+      acr-name: ${{ inputs.acr-name }}
+      image-name: ${{ inputs.image-name }}
+      image-tag: ${{ needs.prepare.outputs.image-tag }}
+      additional-tags: ${{ inputs.additional-tags }}
+      image-artifact: ${{ needs.build.outputs.image-artifact }}
+      source-image-ref: ${{ needs.build.outputs.image-ref }}
+      runs-on: ${{ inputs.runs-on }}
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+  deploy:
+    name: Desplegar en AKS
+    needs: [publish]
+    # El environment protegido se declara DENTRO de reusable-aks-deploy.yml:
+    # GitHub no admite `environment:` en un job que usa `uses:`.
+    uses: solutionserj-tech/devops-azure-framework/.github/workflows/reusable-aks-deploy.yml@v1
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      environment: ${{ inputs.environment }}
+      aks-cluster: ${{ inputs.aks-cluster }}
+      resource-group: ${{ inputs.resource-group }}
+      namespace: ${{ inputs.namespace }}
+      deployment-name: ${{ inputs.deployment-name }}
+      container-name: ${{ inputs.container-name }}
+      image-ref: ${{ needs.publish.outputs.image-ref }}
+      app-version: ${{ inputs.app-version }}
+      manifests-path: ${{ inputs.manifests-path }}
+      service-name: ${{ inputs.service-name }}
+      service-port: ${{ inputs.service-port }}
+      health-path: ${{ inputs.health-path }}
+      root-path: ${{ inputs.root-path }}
+      expected-root-body: ${{ inputs.expected-root-body }}
+      rollout-timeout: ${{ inputs.rollout-timeout }}
+      rollback-on-failure: ${{ inputs.rollback-on-failure }}
+      runs-on: ${{ inputs.runs-on }}
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+  traceability:
+    name: Trazabilidad del release
+    needs: [prepare, build, publish, deploy]
+    if: always()
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Publicar cadena de trazabilidad
+        shell: bash
+        env:
+          IMAGE_TAG: ${{ needs.prepare.outputs.image-tag }}
+          IMAGE_REF: ${{ needs.publish.outputs.image-ref }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.image-digest }}
+          REGISTRY_IMAGE: ${{ needs.publish.outputs.registry-image }}
+          SCAN_STATUS: ${{ needs.build.outputs.scan-status }}
+          ROLLOUT_STATUS: ${{ needs.deploy.outputs.rollout-status }}
+          DEPLOYED_REVISION: ${{ needs.deploy.outputs.deployed-revision }}
+          SMOKE_STATUS: ${{ needs.deploy.outputs.smoke-status }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          RUN_ID: ${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Trazabilidad del release"
+            echo ""
+            echo "| Eslabon | Valor |"
+            echo "| --- | --- |"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+            echo "| Run | ${SERVER_URL}/${REPO}/actions/runs/${RUN_ID} |"
+            echo "| Tag de imagen | \`${IMAGE_TAG}\` |"
+            echo "| Imagen publicada | \`${REGISTRY_IMAGE:-no publicada}\` |"
+            echo "| Digest | \`${IMAGE_DIGEST:-n/d}\` |"
+            echo "| Referencia desplegada | \`${IMAGE_REF:-n/d}\` |"
+            echo "| Gate de imagen | ${SCAN_STATUS:-n/d} |"
+            echo "| Environment de aprobacion | \`${ENVIRONMENT}\` |"
+            echo "| Resultado del despliegue | ${ROLLOUT_STATUS:-n/d} |"
+            echo "| Revision desplegada | \`${DEPLOYED_REVISION:-n/d}\` |"
+            echo "| Smoke test | ${SMOKE_STATUS:-n/d} |"
+            echo ""
+            echo "La imagen se construyo una sola vez y se desplego por digest:"
+            echo "lo desplegado es bit a bit lo escaneado y aprobado."
+          } >> "$GITHUB_STEP_SUMMARY"

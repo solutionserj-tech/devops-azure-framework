@@ -96,8 +96,8 @@ jobs:
           mkdir -p sca-report
 
           args=(fs --scanners vuln --severity "$SEVERITY" --no-progress)
-          [ "$IGNORE_UNFIXED" = "true" ] && args+=(--ignore-unfixed)
-          [ "$INCLUDE_DEV" = "true" ] && args+=(--include-dev-deps)
+          if [ "$IGNORE_UNFIXED" = "true" ]; then args+=(--ignore-unfixed); fi
+          if [ "$INCLUDE_DEV" = "true" ]; then args+=(--include-dev-deps); fi
 
           # El escaneo se ejecuta dos veces sobre la misma base de datos ya
           # descargada: JSON para el gate y SARIF para Code Scanning.

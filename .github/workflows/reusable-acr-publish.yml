@@ -1,0 +1,222 @@
+name: Reusable ACR Publish
+
+# Autentica contra Azure con OIDC, carga el tar producido por
+# reusable-docker-build.yml y publica la imagen en ACR. Devuelve el DIGEST
+# real del registro: esa es la unica referencia que se despliega despues.
+
+on:
+  workflow_call:
+    inputs:
+      acr-name:
+        description: Nombre corto del Azure Container Registry, sin el sufijo .azurecr.io.
+        type: string
+        required: true
+      image-name:
+        description: Repositorio destino dentro del registro.
+        type: string
+        required: true
+      image-tag:
+        description: Tag inmutable. Se espera el commit SHA.
+        type: string
+        required: true
+      additional-tags:
+        description: >-
+          Tags adicionales separados por coma (p.ej. `latest`). Nunca sustituyen
+          al tag inmutable ni se usan para desplegar.
+        type: string
+        required: false
+        default: ''
+      image-artifact:
+        description: Artefacto que contiene image.tar.
+        type: string
+        required: false
+        default: container-image
+      source-image-ref:
+        description: Referencia local dentro del tar, en la forma nombre:tag.
+        type: string
+        required: true
+      runs-on:
+        type: string
+        required: false
+        default: ubuntu-latest
+      timeout-minutes:
+        type: number
+        required: false
+        default: 20
+    secrets:
+      AZURE_CLIENT_ID:
+        description: Client ID de la identidad federada con este repositorio.
+        required: true
+      AZURE_TENANT_ID:
+        description: Tenant de Microsoft Entra ID.
+        required: true
+      AZURE_SUBSCRIPTION_ID:
+        description: Suscripcion que contiene el ACR.
+        required: true
+    outputs:
+      registry-image:
+        description: Referencia por tag publicada en el registro.
+        value: ${{ jobs.publish.outputs.registry-image }}
+      image-digest:
+        description: Digest sha256 devuelto por el registro.
+        value: ${{ jobs.publish.outputs.image-digest }}
+      image-ref:
+        description: Referencia por digest; es lo que debe desplegarse.
+        value: ${{ jobs.publish.outputs.image-ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publicar en ACR
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      id-token: write   # unico permiso adicional: federacion OIDC con Azure
+      actions: read     # descargar el artefacto de la imagen desde el run
+    outputs:
+      registry-image: ${{ steps.push.outputs.registry-image }}
+      image-digest: ${{ steps.push.outputs.image-digest }}
+      image-ref: ${{ steps.push.outputs.image-ref }}
+    steps:
+      - name: Descargar imagen construida
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.image-artifact }}
+          path: image
+
+      - name: Cargar imagen en el daemon
+        shell: bash
+        env:
+          SOURCE_REF: ${{ inputs.source-image-ref }}
+        run: |
+          set -euo pipefail
+          if [ ! -f image/image.tar ]; then
+            echo "::error::No se encontro image/image.tar en el artefacto '${{ inputs.image-artifact }}'."
+            exit 1
+          fi
+
+          docker load --input image/image.tar
+
+          if ! docker image inspect "$SOURCE_REF" >/dev/null 2>&1; then
+            echo "::error::El tar no contiene la referencia esperada '$SOURCE_REF'."
+            docker image ls
+            exit 1
+          fi
+
+          if [ -f image/image-metadata.json ]; then
+            echo "::group::Metadatos de construccion"
+            cat image/image-metadata.json
+            echo "::endgroup::"
+          fi
+
+      - name: Autenticar en Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Publicar en el registro
+        id: push
+        shell: bash
+        env:
+          ACR_NAME: ${{ inputs.acr-name }}
+          IMAGE_NAME: ${{ inputs.image-name }}
+          IMAGE_TAG: ${{ inputs.image-tag }}
+          ADDITIONAL_TAGS: ${{ inputs.additional-tags }}
+          SOURCE_REF: ${{ inputs.source-image-ref }}
+        run: |
+          set -euo pipefail
+
+          registry="${ACR_NAME}.azurecr.io"
+          target="${registry}/${IMAGE_NAME}:${IMAGE_TAG}"
+
+          # az acr login obtiene un token de corta duracion a partir de la
+          # identidad federada; no hay credenciales de registro almacenadas.
+          az acr login --name "$ACR_NAME" --only-show-errors
+
+          docker tag "$SOURCE_REF" "$target"
+          docker push "$target"
+
+          # El digest se lee del registro tras el push: es la identidad real de
+          # lo publicado, no un valor calculado localmente.
+          digest="$(docker image inspect "$target" --format '{{index .RepoDigests 0}}' | cut -d'@' -f2)"
+          if [ -z "$digest" ]; then
+            echo "::error::No se pudo resolver el digest publicado de '$target'."
+            exit 1
+          fi
+
+          image_ref="${registry}/${IMAGE_NAME}@${digest}"
+
+          if [ -n "$ADDITIONAL_TAGS" ]; then
+            IFS=',' read -ra extra <<< "$ADDITIONAL_TAGS"
+            for tag in "${extra[@]}"; do
+              tag="$(echo "$tag" | tr -d '[:space:]')"
+              if [ -z "$tag" ]; then continue; fi
+              echo "Publicando tag adicional: ${registry}/${IMAGE_NAME}:${tag}"
+              docker tag "$SOURCE_REF" "${registry}/${IMAGE_NAME}:${tag}"
+              docker push "${registry}/${IMAGE_NAME}:${tag}"
+            done
+          fi
+
+          {
+            echo "registry-image=${target}"
+            echo "image-digest=${digest}"
+            echo "image-ref=${image_ref}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Publicado: ${target}"
+          echo "Digest:    ${digest}"
+
+      - name: Registrar evidencia de publicacion
+        if: always() && steps.push.outputs.image-digest != ''
+        shell: bash
+        env:
+          REGISTRY_IMAGE: ${{ steps.push.outputs.registry-image }}
+          IMAGE_DIGEST: ${{ steps.push.outputs.image-digest }}
+          IMAGE_REF: ${{ steps.push.outputs.image-ref }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          cat > publish-metadata.json <<JSON
+          {
+            "registryImage": "${REGISTRY_IMAGE}",
+            "imageDigest": "${IMAGE_DIGEST}",
+            "imageRef": "${IMAGE_REF}",
+            "commit": "${GITHUB_SHA}",
+            "runUrl": "${SERVER_URL}/${REPO}/actions/runs/${RUN_ID}",
+            "publishedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          JSON
+
+          {
+            echo "### Imagen publicada en ACR"
+            echo ""
+            echo "| Campo | Valor |"
+            echo "| --- | --- |"
+            echo "| Referencia por tag | \`${REGISTRY_IMAGE}\` |"
+            echo "| Digest | \`${IMAGE_DIGEST}\` |"
+            echo "| Referencia desplegable | \`${IMAGE_REF}\` |"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+            echo ""
+            echo "El despliegue usa la referencia **por digest**: se despliega exactamente la imagen escaneada y aprobada."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar evidencia como artefacto
+        if: always() && steps.push.outputs.image-digest != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: publish-metadata
+          path: publish-metadata.json
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Cerrar sesion de Azure
+        if: always()
+        shell: bash
+        run: az logout --only-show-errors || true

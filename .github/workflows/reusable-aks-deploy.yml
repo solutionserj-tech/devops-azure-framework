@@ -1,0 +1,446 @@
+name: Reusable AKS Deploy
+
+# Despliegue en AKS con aprobacion previa.
+#
+# FRONTERA DE APROBACION: el `environment` se declara en ESTE job. GitHub no
+# permite `environment:` en un job que usa `uses:`, asi que un consumidor no
+# puede envolverlo; las reglas de proteccion se resuelven contra el repositorio
+# consumidor. El run queda detenido aqui hasta que un revisor aprueba, y lo que
+# se aprueba es un digest ya construido, escaneado y publicado.
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub Environment protegido del repositorio consumidor.
+        type: string
+        required: true
+      aks-cluster:
+        description: Nombre del cluster AKS.
+        type: string
+        required: true
+      resource-group:
+        description: Resource group del cluster.
+        type: string
+        required: true
+      namespace:
+        description: Namespace destino.
+        type: string
+        required: true
+      deployment-name:
+        description: Nombre del Deployment a actualizar.
+        type: string
+        required: true
+      container-name:
+        description: Contenedor dentro del pod. Vacio usa el nombre del Deployment.
+        type: string
+        required: false
+        default: ''
+      image-ref:
+        description: >-
+          Referencia COMPLETA por digest: registro/repo@sha256:... El workflow
+          rechaza cualquier referencia por tag.
+        type: string
+        required: true
+      app-version:
+        description: Version de la aplicacion, para labels y variables de entorno.
+        type: string
+        required: false
+        default: ''
+      manifests-path:
+        description: Directorio de manifiestos a aplicar. Vacio omite el apply.
+        type: string
+        required: false
+        default: k8s
+      service-name:
+        description: Service para el smoke test. Vacio usa deployment/<deployment-name>.
+        type: string
+        required: false
+        default: ''
+      service-port:
+        description: Puerto del objetivo del smoke test.
+        type: string
+        required: false
+        default: '80'
+      health-path:
+        type: string
+        required: false
+        default: /health
+      root-path:
+        type: string
+        required: false
+        default: /
+      expected-root-body:
+        description: Texto que debe devolver GET /.
+        type: string
+        required: false
+        default: Hola Mibanco Challenge
+      rollout-timeout:
+        description: Timeout de kubectl rollout status.
+        type: string
+        required: false
+        default: 180s
+      smoke-retries:
+        type: number
+        required: false
+        default: 5
+      rollback-on-failure:
+        description: Revertir automaticamente si el rollout o el smoke test fallan.
+        type: boolean
+        required: false
+        default: true
+      kubectl-version:
+        type: string
+        required: false
+        default: v1.31.3
+      runs-on:
+        type: string
+        required: false
+        default: ubuntu-latest
+      timeout-minutes:
+        type: number
+        required: false
+        default: 30
+    secrets:
+      AZURE_CLIENT_ID:
+        required: true
+      AZURE_TENANT_ID:
+        required: true
+      AZURE_SUBSCRIPTION_ID:
+        required: true
+    outputs:
+      rollout-status:
+        description: 'success | rolled-back | failure'
+        value: ${{ jobs.deploy.outputs.rollout-status }}
+      previous-revision:
+        description: Revision del Deployment antes del cambio.
+        value: ${{ jobs.deploy.outputs.previous-revision }}
+      deployed-revision:
+        description: Revision resultante.
+        value: ${{ jobs.deploy.outputs.deployed-revision }}
+      smoke-status:
+        description: 'pass | fail'
+        value: ${{ jobs.deploy.outputs.smoke-status }}
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Desplegar en AKS
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      rollout-status: ${{ steps.result.outputs.rollout-status }}
+      previous-revision: ${{ steps.pre.outputs.previous-revision }}
+      deployed-revision: ${{ steps.result.outputs.deployed-revision }}
+      smoke-status: ${{ steps.result.outputs.smoke-status }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Validar que la imagen viene por digest
+        shell: bash
+        env:
+          IMAGE_REF: ${{ inputs.image-ref }}
+        run: |
+          set -euo pipefail
+          # Un tag es mutable: podria apuntar a una imagen distinta de la
+          # aprobada. El despliegue por digest es lo que hace que la aprobacion
+          # signifique algo.
+          if [[ "$IMAGE_REF" != *"@sha256:"* ]]; then
+            echo "::error::image-ref debe ser una referencia por digest (registro/repo@sha256:...). Recibido: '${IMAGE_REF}'."
+            exit 1
+          fi
+          echo "Imagen a desplegar: ${IMAGE_REF}"
+
+      - name: Autenticar en Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Configurar kubectl y contexto de AKS
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/kubectl-setup@v1
+        with:
+          kubectl-version: ${{ inputs.kubectl-version }}
+          aks-cluster: ${{ inputs.aks-cluster }}
+          resource-group: ${{ inputs.resource-group }}
+          namespace: ${{ inputs.namespace }}
+
+      - name: Capturar estado previo
+        id: pre
+        shell: bash
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          DEPLOYMENT: ${{ inputs.deployment-name }}
+        run: |
+          set -euo pipefail
+
+          if kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" >/dev/null 2>&1; then
+            exists=true
+            previous_revision="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" \
+              -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}')"
+            previous_image="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" \
+              -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          else
+            exists=false
+            previous_revision=""
+            previous_image=""
+            echo "El Deployment '$DEPLOYMENT' no existe todavia: este es el primer despliegue."
+          fi
+
+          {
+            echo "exists=${exists}"
+            echo "previous-revision=${previous_revision}"
+            echo "previous-image=${previous_image}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Revision previa: ${previous_revision:-ninguna}"
+          echo "Imagen previa:   ${previous_image:-ninguna}"
+
+      - name: Aplicar manifiestos
+        if: inputs.manifests-path != ''
+        shell: bash
+        env:
+          MANIFESTS_PATH: ${{ inputs.manifests-path }}
+          NAMESPACE: ${{ inputs.namespace }}
+          IMAGE_REF: ${{ inputs.image-ref }}
+          APP_VERSION: ${{ inputs.app-version }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+
+          if [ ! -d "$MANIFESTS_PATH" ]; then
+            echo "::error::No existe el directorio de manifiestos '${MANIFESTS_PATH}'."
+            exit 1
+          fi
+
+          export IMAGE_REF
+          export IMAGE_DIGEST="${IMAGE_REF##*@}"
+          export APP_VERSION="${APP_VERSION:-${COMMIT_SHA:0:7}}"
+          export COMMIT_SHA
+          export RUN_URL="${SERVER_URL}/${REPO}/actions/runs/${RUN_ID}"
+          export DEPLOYED_AT
+          DEPLOYED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          export DEPLOYED_BY="${ACTOR}"
+
+          rendered="$(mktemp -d)"
+
+          # envsubst con lista explicita de variables: no expande nada mas del
+          # manifiesto. Las comillas simples son intencionadas, porque envsubst
+          # necesita recibir los nombres literales.
+          # shellcheck disable=SC2016
+          vars='${IMAGE_REF} ${IMAGE_DIGEST} ${APP_VERSION} ${COMMIT_SHA} ${RUN_URL} ${DEPLOYED_AT} ${DEPLOYED_BY}'
+
+          for file in "$MANIFESTS_PATH"/*.yaml "$MANIFESTS_PATH"/*.yml; do
+            [ -e "$file" ] || continue
+            out="${rendered}/$(basename "$file")"
+            envsubst "$vars" < "$file" > "$out"
+          done
+
+          echo "::group::Manifiestos renderizados"
+          cat "$rendered"/*
+          echo "::endgroup::"
+
+          kubectl apply -n "$NAMESPACE" -f "$rendered/"
+
+      - name: Fijar la imagen por digest
+        shell: bash
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          DEPLOYMENT: ${{ inputs.deployment-name }}
+          CONTAINER: ${{ inputs.container-name }}
+          IMAGE_REF: ${{ inputs.image-ref }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          container="${CONTAINER:-$DEPLOYMENT}"
+
+          # Idempotente: si los manifiestos ya fijaron este digest, no genera
+          # una segunda revision. Si no se aplicaron manifiestos, es el paso que
+          # realiza el despliegue.
+          kubectl set image "deployment/${DEPLOYMENT}" \
+            "${container}=${IMAGE_REF}" -n "$NAMESPACE"
+
+          kubectl annotate "deployment/${DEPLOYMENT}" -n "$NAMESPACE" --overwrite \
+            "kubernetes.io/change-cause=run ${RUN_ID} commit ${COMMIT_SHA} image ${IMAGE_REF}" \
+            "mibanco.challenge/run-url=${SERVER_URL}/${REPO}/actions/runs/${RUN_ID}"
+
+      - name: Esperar el rollout
+        id: rollout
+        continue-on-error: true
+        shell: bash
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          DEPLOYMENT: ${{ inputs.deployment-name }}
+          ROLLOUT_TIMEOUT: ${{ inputs.rollout-timeout }}
+        run: |
+          set -euo pipefail
+          kubectl rollout status "deployment/${DEPLOYMENT}" \
+            -n "$NAMESPACE" --timeout="$ROLLOUT_TIMEOUT"
+
+      - name: Diagnostico del rollout fallido
+        if: steps.rollout.outcome == 'failure'
+        shell: bash
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          DEPLOYMENT: ${{ inputs.deployment-name }}
+        run: |
+          set -uo pipefail
+          echo "::group::Estado de los pods"
+          kubectl get pods -n "$NAMESPACE" -l "app.kubernetes.io/name=${DEPLOYMENT}" -o wide || true
+          echo "::endgroup::"
+          echo "::group::Eventos recientes"
+          kubectl get events -n "$NAMESPACE" --sort-by=.lastTimestamp | tail -30 || true
+          echo "::endgroup::"
+          echo "::group::Logs del ultimo pod"
+          kubectl logs -n "$NAMESPACE" "deployment/${DEPLOYMENT}" --tail=50 --all-containers || true
+          echo "::endgroup::"
+
+      - name: Smoke test
+        id: smoke
+        if: steps.rollout.outcome == 'success'
+        continue-on-error: true
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/smoke-test@v1
+        with:
+          namespace: ${{ inputs.namespace }}
+          target: ${{ inputs.service-name != '' && format('service/{0}', inputs.service-name) || format('deployment/{0}', inputs.deployment-name) }}
+          port: ${{ inputs.service-port }}
+          health-path: ${{ inputs.health-path }}
+          root-path: ${{ inputs.root-path }}
+          expected-body: ${{ inputs.expected-root-body }}
+          retries: ${{ inputs.smoke-retries }}
+          fail-build: 'false'
+
+      - name: Rollback automatico
+        id: rollback
+        if: >-
+          inputs.rollback-on-failure &&
+          steps.pre.outputs.exists == 'true' &&
+          (steps.rollout.outcome == 'failure' || steps.smoke.outputs.smoke-status != 'pass')
+        shell: bash
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          DEPLOYMENT: ${{ inputs.deployment-name }}
+          ROLLOUT_TIMEOUT: ${{ inputs.rollout-timeout }}
+          PREVIOUS_REVISION: ${{ steps.pre.outputs.previous-revision }}
+          PREVIOUS_IMAGE: ${{ steps.pre.outputs.previous-image }}
+        run: |
+          set -euo pipefail
+          echo "::warning::El despliegue no supero las validaciones. Revirtiendo a la revision ${PREVIOUS_REVISION}."
+
+          kubectl rollout undo "deployment/${DEPLOYMENT}" -n "$NAMESPACE"
+          kubectl rollout status "deployment/${DEPLOYMENT}" \
+            -n "$NAMESPACE" --timeout="$ROLLOUT_TIMEOUT"
+
+          current_image="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" \
+            -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          echo "Imagen tras el rollback: ${current_image}"
+          echo "Imagen previa esperada:  ${PREVIOUS_IMAGE}"
+
+      - name: Verificar el servicio tras el rollback
+        id: smoke-rollback
+        if: steps.rollback.outcome == 'success'
+        continue-on-error: true
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/smoke-test@v1
+        with:
+          namespace: ${{ inputs.namespace }}
+          target: ${{ inputs.service-name != '' && format('service/{0}', inputs.service-name) || format('deployment/{0}', inputs.deployment-name) }}
+          port: ${{ inputs.service-port }}
+          health-path: ${{ inputs.health-path }}
+          root-path: ${{ inputs.root-path }}
+          expected-body: ${{ inputs.expected-root-body }}
+          retries: ${{ inputs.smoke-retries }}
+          fail-build: 'false'
+
+      - name: Consolidar resultado
+        id: result
+        if: always()
+        shell: bash
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          DEPLOYMENT: ${{ inputs.deployment-name }}
+          IMAGE_REF: ${{ inputs.image-ref }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          ROLLOUT_OUTCOME: ${{ steps.rollout.outcome }}
+          SMOKE_STATUS: ${{ steps.smoke.outputs.smoke-status }}
+          ROLLBACK_OUTCOME: ${{ steps.rollback.outcome }}
+          SMOKE_ROLLBACK_STATUS: ${{ steps.smoke-rollback.outputs.smoke-status }}
+          PREVIOUS_REVISION: ${{ steps.pre.outputs.previous-revision }}
+          ACTOR: ${{ github.actor }}
+          RUN_ID: ${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+
+          deployed_revision="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" \
+            -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}' 2>/dev/null || echo '')"
+
+          if [ "$ROLLOUT_OUTCOME" = "success" ] && [ "$SMOKE_STATUS" = "pass" ]; then
+            status="success"
+          elif [ "$ROLLBACK_OUTCOME" = "success" ]; then
+            status="rolled-back"
+          else
+            status="failure"
+          fi
+
+          {
+            echo "rollout-status=${status}"
+            echo "deployed-revision=${deployed_revision}"
+            echo "smoke-status=${SMOKE_STATUS:-not-run}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Despliegue en AKS — ${status}"
+            echo ""
+            echo "| Campo | Valor |"
+            echo "| --- | --- |"
+            echo "| Environment (aprobacion) | \`${ENVIRONMENT}\` |"
+            echo "| Namespace / Deployment | \`${NAMESPACE}\` / \`${DEPLOYMENT}\` |"
+            echo "| Imagen desplegada (digest) | \`${IMAGE_REF}\` |"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+            echo "| Run | ${SERVER_URL}/${REPO}/actions/runs/${RUN_ID} |"
+            echo "| Revision previa -> actual | \`${PREVIOUS_REVISION:-ninguna}\` -> \`${deployed_revision:-?}\` |"
+            echo "| Rollout | ${ROLLOUT_OUTCOME} |"
+            echo "| Smoke test | ${SMOKE_STATUS:-no ejecutado} |"
+            echo "| Rollback automatico | ${ROLLBACK_OUTCOME:-no aplicado} |"
+            echo "| Smoke tras rollback | ${SMOKE_ROLLBACK_STATUS:-no aplicado} |"
+            echo "| Aprobado/ejecutado por | @${ACTOR} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          case "$status" in
+            success)
+              echo "Despliegue correcto."
+              ;;
+            rolled-back)
+              echo "::error::El despliegue fallo y se revirtio a la revision previa. La promocion queda detenida."
+              exit 1
+              ;;
+            *)
+              echo "::error::El despliegue fallo y NO se pudo revertir automaticamente. Requiere intervencion manual: ver docs/rollback.md."
+              exit 1
+              ;;
+          esac
+
+      - name: Cerrar sesion de Azure
+        if: always()
+        shell: bash
+        run: az logout --only-show-errors || true

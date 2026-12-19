@@ -1,0 +1,107 @@
+name: Docker Build
+description: >-
+  Construye una imagen multistage con Buildx, la carga en el daemon local y la
+  exporta a un tar OCI. La imagen se construye UNA sola vez: el tar es lo que
+  viaja al job de publicacion, de modo que nunca se reconstruye despues de
+  escanearla y aprobarla.
+
+inputs:
+  context:
+    description: Contexto de build.
+    required: false
+    default: '.'
+  dockerfile:
+    description: Ruta del Dockerfile.
+    required: false
+    default: Dockerfile
+  image-ref:
+    description: Referencia local de la imagen, en la forma nombre:tag.
+    required: true
+  build-args:
+    description: Argumentos de build en formato KEY=VALUE, uno por linea.
+    required: false
+    default: ''
+  labels:
+    description: Labels OCI adicionales, uno por linea.
+    required: false
+    default: ''
+  platforms:
+    description: >-
+      Plataforma de build. Debe ser una sola: `load` en el daemon local no
+      admite manifiestos multiplataforma.
+    required: false
+    default: linux/amd64
+  output-tar:
+    description: Ruta del tar OCI a generar.
+    required: false
+    default: image.tar
+  cache:
+    description: Usar la cache de Actions para las capas de build.
+    required: false
+    default: 'true'
+
+outputs:
+  image-ref:
+    description: Referencia local construida.
+    value: ${{ inputs.image-ref }}
+  tar-path:
+    description: Ruta del tar generado.
+    value: ${{ inputs.output-tar }}
+  image-id:
+    description: ID del manifiesto local (sha256 de la configuracion).
+    value: ${{ steps.meta.outputs.image-id }}
+  size-bytes:
+    description: Tamano de la imagen en bytes.
+    value: ${{ steps.meta.outputs.size-bytes }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validar plataforma unica
+      shell: bash
+      env:
+        PLATFORMS: ${{ inputs.platforms }}
+      run: |
+        set -euo pipefail
+        if [[ "$PLATFORMS" == *,* ]]; then
+          echo "::error::docker-build exporta un tar cargable en el daemon y solo admite una plataforma. Recibido: '$PLATFORMS'."
+          exit 1
+        fi
+
+    - name: Configurar Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Construir imagen
+      uses: docker/build-push-action@v6
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.dockerfile }}
+        platforms: ${{ inputs.platforms }}
+        tags: ${{ inputs.image-ref }}
+        build-args: ${{ inputs.build-args }}
+        labels: ${{ inputs.labels }}
+        push: false
+        load: true
+        provenance: false
+        cache-from: ${{ inputs.cache == 'true' && 'type=gha' || '' }}
+        cache-to: ${{ inputs.cache == 'true' && 'type=gha,mode=max' || '' }}
+
+    - name: Exportar tar y metadatos
+      id: meta
+      shell: bash
+      env:
+        IMAGE_REF: ${{ inputs.image-ref }}
+        OUTPUT_TAR: ${{ inputs.output-tar }}
+      run: |
+        set -euo pipefail
+
+        image_id="$(docker image inspect "$IMAGE_REF" --format '{{.Id}}')"
+        size_bytes="$(docker image inspect "$IMAGE_REF" --format '{{.Size}}')"
+
+        docker save "$IMAGE_REF" -o "$OUTPUT_TAR"
+
+        echo "image-id=${image_id}" >> "$GITHUB_OUTPUT"
+        echo "size-bytes=${size_bytes}" >> "$GITHUB_OUTPUT"
+
+        printf 'Imagen: %s\nID: %s\nTamano: %s bytes\nTar: %s\n' \
+          "$IMAGE_REF" "$image_id" "$size_bytes" "$OUTPUT_TAR"

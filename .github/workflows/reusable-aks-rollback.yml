@@ -1,0 +1,314 @@
+name: Reusable AKS Rollback
+
+# Rollback manual y explicito. Se dispara desde el repositorio consumidor, pasa
+# por el mismo Environment protegido que el despliegue y deja registro de quien
+# lo inicio, cuando, desde que revision, hacia cual y por que.
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Environment protegido. El rollback tambien se aprueba.
+        type: string
+        required: true
+      aks-cluster:
+        type: string
+        required: true
+      resource-group:
+        type: string
+        required: true
+      namespace:
+        type: string
+        required: true
+      deployment-name:
+        type: string
+        required: true
+      container-name:
+        description: Contenedor a revertir cuando se usa target-image-ref. Vacio usa el nombre del Deployment.
+        type: string
+        required: false
+        default: ''
+      target-revision:
+        description: >-
+          Revision de `kubectl rollout history`. Vacio y sin target-image-ref
+          revierte a la revision inmediatamente anterior.
+        type: string
+        required: false
+        default: ''
+      target-image-ref:
+        description: >-
+          Imagen anterior por digest (registro/repo@sha256:...). Tiene prioridad
+          sobre target-revision. Se rechaza una referencia por tag.
+        type: string
+        required: false
+        default: ''
+      reason:
+        description: Justificacion del rollback. Queda en la evidencia y en el Deployment.
+        type: string
+        required: true
+      service-name:
+        type: string
+        required: false
+        default: ''
+      service-port:
+        type: string
+        required: false
+        default: '80'
+      health-path:
+        type: string
+        required: false
+        default: /health
+      root-path:
+        type: string
+        required: false
+        default: /
+      expected-root-body:
+        type: string
+        required: false
+        default: Hola Mibanco Challenge
+      rollout-timeout:
+        type: string
+        required: false
+        default: 180s
+      smoke-retries:
+        type: number
+        required: false
+        default: 5
+      kubectl-version:
+        type: string
+        required: false
+        default: v1.31.3
+      runs-on:
+        type: string
+        required: false
+        default: ubuntu-latest
+      timeout-minutes:
+        type: number
+        required: false
+        default: 20
+    secrets:
+      AZURE_CLIENT_ID:
+        required: true
+      AZURE_TENANT_ID:
+        required: true
+      AZURE_SUBSCRIPTION_ID:
+        required: true
+    outputs:
+      rollback-status:
+        description: 'success | failure'
+        value: ${{ jobs.rollback.outputs.rollback-status }}
+      from-revision:
+        description: Revision desde la que se revirtio.
+        value: ${{ jobs.rollback.outputs.from-revision }}
+      to-revision:
+        description: Revision resultante.
+        value: ${{ jobs.rollback.outputs.to-revision }}
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    name: Rollback en AKS
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      rollback-status: ${{ steps.result.outputs.rollback-status }}
+      from-revision: ${{ steps.pre.outputs.from-revision }}
+      to-revision: ${{ steps.result.outputs.to-revision }}
+    steps:
+      - name: Validar entradas
+        shell: bash
+        env:
+          TARGET_IMAGE_REF: ${{ inputs.target-image-ref }}
+          TARGET_REVISION: ${{ inputs.target-revision }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${REASON// /}" ]; then
+            echo "::error::'reason' es obligatorio: todo rollback debe quedar justificado en la evidencia."
+            exit 1
+          fi
+
+          if [ -n "$TARGET_IMAGE_REF" ] && [[ "$TARGET_IMAGE_REF" != *"@sha256:"* ]]; then
+            echo "::error::target-image-ref debe ser una referencia por digest. Recibido: '${TARGET_IMAGE_REF}'."
+            exit 1
+          fi
+
+          if [ -n "$TARGET_IMAGE_REF" ] && [ -n "$TARGET_REVISION" ]; then
+            echo "::warning::Se indicaron target-image-ref y target-revision; prevalece target-image-ref."
+          fi
+
+      - name: Autenticar en Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Configurar kubectl y contexto de AKS
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/kubectl-setup@v1
+        with:
+          kubectl-version: ${{ inputs.kubectl-version }}
+          aks-cluster: ${{ inputs.aks-cluster }}
+          resource-group: ${{ inputs.resource-group }}
+          namespace: ${{ inputs.namespace }}
+
+      - name: Verificar el Deployment y registrar el estado previo
+        id: pre
+        shell: bash
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          DEPLOYMENT: ${{ inputs.deployment-name }}
+          TARGET_REVISION: ${{ inputs.target-revision }}
+        run: |
+          set -euo pipefail
+
+          if ! kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" >/dev/null 2>&1; then
+            echo "::error::El Deployment '${DEPLOYMENT}' no existe en el namespace '${NAMESPACE}'. No hay nada que revertir."
+            exit 1
+          fi
+
+          from_revision="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" \
+            -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}')"
+          from_image="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" \
+            -o jsonpath='{.spec.template.spec.containers[0].image}')"
+
+          echo "::group::Historial de revisiones"
+          kubectl rollout history "deployment/${DEPLOYMENT}" -n "$NAMESPACE"
+          echo "::endgroup::"
+
+          if [ -n "$TARGET_REVISION" ]; then
+            if ! kubectl rollout history "deployment/${DEPLOYMENT}" -n "$NAMESPACE" \
+                 --revision="$TARGET_REVISION" >/dev/null 2>&1; then
+              echo "::error::La revision '${TARGET_REVISION}' no existe en el historial del Deployment."
+              exit 1
+            fi
+          fi
+
+          {
+            echo "from-revision=${from_revision}"
+            echo "from-image=${from_image}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Revision actual: ${from_revision}"
+          echo "Imagen actual:   ${from_image}"
+
+      - name: Ejecutar rollback
+        shell: bash
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          DEPLOYMENT: ${{ inputs.deployment-name }}
+          CONTAINER: ${{ inputs.container-name }}
+          TARGET_REVISION: ${{ inputs.target-revision }}
+          TARGET_IMAGE_REF: ${{ inputs.target-image-ref }}
+          REASON: ${{ inputs.reason }}
+          ACTOR: ${{ github.actor }}
+          RUN_ID: ${{ github.run_id }}
+          ROLLOUT_TIMEOUT: ${{ inputs.rollout-timeout }}
+        run: |
+          set -euo pipefail
+
+          container="${CONTAINER:-$DEPLOYMENT}"
+
+          if [ -n "$TARGET_IMAGE_REF" ]; then
+            echo "Revirtiendo a la imagen ${TARGET_IMAGE_REF}"
+            kubectl set image "deployment/${DEPLOYMENT}" \
+              "${container}=${TARGET_IMAGE_REF}" -n "$NAMESPACE"
+          elif [ -n "$TARGET_REVISION" ]; then
+            echo "Revirtiendo a la revision ${TARGET_REVISION}"
+            kubectl rollout undo "deployment/${DEPLOYMENT}" \
+              -n "$NAMESPACE" --to-revision="$TARGET_REVISION"
+          else
+            echo "Revirtiendo a la revision inmediatamente anterior"
+            kubectl rollout undo "deployment/${DEPLOYMENT}" -n "$NAMESPACE"
+          fi
+
+          kubectl annotate "deployment/${DEPLOYMENT}" -n "$NAMESPACE" --overwrite \
+            "kubernetes.io/change-cause=ROLLBACK run ${RUN_ID} por @${ACTOR}: ${REASON}" \
+            "mibanco.challenge/rollback-reason=${REASON}" \
+            "mibanco.challenge/rollback-by=${ACTOR}"
+
+          kubectl rollout status "deployment/${DEPLOYMENT}" \
+            -n "$NAMESPACE" --timeout="$ROLLOUT_TIMEOUT"
+
+      - name: Verificar el servicio tras el rollback
+        id: smoke
+        continue-on-error: true
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/smoke-test@v1
+        with:
+          namespace: ${{ inputs.namespace }}
+          target: ${{ inputs.service-name != '' && format('service/{0}', inputs.service-name) || format('deployment/{0}', inputs.deployment-name) }}
+          port: ${{ inputs.service-port }}
+          health-path: ${{ inputs.health-path }}
+          root-path: ${{ inputs.root-path }}
+          expected-body: ${{ inputs.expected-root-body }}
+          retries: ${{ inputs.smoke-retries }}
+          fail-build: 'false'
+
+      - name: Consolidar resultado
+        id: result
+        if: always()
+        shell: bash
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          DEPLOYMENT: ${{ inputs.deployment-name }}
+          FROM_REVISION: ${{ steps.pre.outputs.from-revision }}
+          FROM_IMAGE: ${{ steps.pre.outputs.from-image }}
+          SMOKE_STATUS: ${{ steps.smoke.outputs.smoke-status }}
+          REASON: ${{ inputs.reason }}
+          ACTOR: ${{ github.actor }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          RUN_ID: ${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+
+          to_revision="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" \
+            -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}' 2>/dev/null || echo '')"
+          to_image="$(kubectl get deployment "$DEPLOYMENT" -n "$NAMESPACE" \
+            -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || echo '')"
+
+          status="failure"
+          if [ "$SMOKE_STATUS" = "pass" ]; then
+            status="success"
+          fi
+
+          {
+            echo "rollback-status=${status}"
+            echo "to-revision=${to_revision}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Rollback en AKS — ${status}"
+            echo ""
+            echo "| Campo | Valor |"
+            echo "| --- | --- |"
+            echo "| Environment | \`${ENVIRONMENT}\` |"
+            echo "| Namespace / Deployment | \`${NAMESPACE}\` / \`${DEPLOYMENT}\` |"
+            echo "| Revision | \`${FROM_REVISION}\` -> \`${to_revision}\` |"
+            echo "| Imagen | \`${FROM_IMAGE}\` -> \`${to_image}\` |"
+            echo "| Motivo | ${REASON} |"
+            echo "| Iniciado por | @${ACTOR} |"
+            echo "| Cuando | $(date -u +%Y-%m-%dT%H:%M:%SZ) |"
+            echo "| Run | ${SERVER_URL}/${REPO}/actions/runs/${RUN_ID} |"
+            echo "| Smoke test posterior | ${SMOKE_STATUS:-no ejecutado} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$status" != "success" ]; then
+            echo "::error::El rollback se ejecuto pero el servicio NO supero el smoke test. Requiere intervencion manual."
+            exit 1
+          fi
+
+          echo "Rollback correcto: ${FROM_REVISION} -> ${to_revision}"
+
+      - name: Cerrar sesion de Azure
+        if: always()
+        shell: bash
+        run: az logout --only-show-errors || true

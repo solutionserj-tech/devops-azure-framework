@@ -1,0 +1,26 @@
+# OPCIONAL — no se aplica por defecto.
+# Vive en k8s/optional/ porque `kubectl apply -f k8s/` no entra en subdirectorios:
+# aplicarlo en un cluster sin controlador de Ingress fallaria el despliegue.
+# Para usarlo: ajusta ingressClassName y host, y aplicalo explicitamente.
+#   kubectl apply -f k8s/optional/ingress.yaml -n <namespace>
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${APP_NAME}
+  labels:
+    app.kubernetes.io/name: ${APP_NAME}
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: ${APP_NAME}.example.invalid
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ${APP_NAME}
+                port:
+                  number: 80
