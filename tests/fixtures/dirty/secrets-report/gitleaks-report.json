@@ -1,0 +1,10 @@
+[
+  {
+    "RuleID": "generic-api-key",
+    "Description": "Generic API Key",
+    "File": "src/config.ts",
+    "StartLine": 12,
+    "Commit": "abc1234",
+    "Secret": "REDACTED"
+  }
+]

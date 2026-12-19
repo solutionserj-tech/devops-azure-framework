@@ -1,0 +1,34 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "CodeQL",
+          "rules": [
+            { "id": "js/sql-injection", "properties": { "security-severity": "9.8" } },
+            { "id": "js/trivial-conditional", "properties": { "security-severity": "3.1" } }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "js/sql-injection",
+          "level": "error",
+          "message": { "text": "Consulta construida con entrada del usuario" },
+          "locations": [
+            { "physicalLocation": { "artifactLocation": { "uri": "src/db.ts" }, "region": { "startLine": 42 } } }
+          ]
+        },
+        {
+          "ruleId": "js/trivial-conditional",
+          "level": "note",
+          "message": { "text": "Condicion siempre verdadera" },
+          "locations": [
+            { "physicalLocation": { "artifactLocation": { "uri": "src/app.ts" }, "region": { "startLine": 7 } } }
+          ]
+        }
+      ]
+    }
+  ]
+}

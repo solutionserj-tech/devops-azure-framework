@@ -1,0 +1,11 @@
+{
+  "Results": [
+    {
+      "Target": "registry/app:sha (alpine 3.21)",
+      "Vulnerabilities": [
+        { "VulnerabilityID": "CVE-2026-3333", "PkgName": "libssl3", "InstalledVersion": "3.3.2-r0", "FixedVersion": "3.3.2-r1", "Severity": "HIGH", "Title": "Desbordamiento en libssl" },
+        { "VulnerabilityID": "CVE-2026-4444", "PkgName": "busybox", "InstalledVersion": "1.37.0-r0", "Severity": "LOW", "Title": "Fuga de informacion" }
+      ]
+    }
+  ]
+}

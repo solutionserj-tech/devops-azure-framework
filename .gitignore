@@ -20,3 +20,8 @@ gitleaks-report.json
 Thumbs.db
 .vscode/*
 !.vscode/extensions.json
+
+# Excepcion a las reglas anteriores: los fixtures de tests/ son reportes de
+# ejemplo de CodeQL, Trivy y Gitleaks. Son codigo de prueba y deben versionarse;
+# sin ellos, `node --test` falla en framework-checks.yml.
+!tests/fixtures/**
