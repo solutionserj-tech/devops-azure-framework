@@ -1,0 +1,59 @@
+name: Framework checks
+
+# CI propia del repositorio productor. Es el check requerido en la proteccion
+# de main de este repositorio: valida la sintaxis de los workflows y que cada
+# productor cumpla su contrato antes de que un consumidor lo use via @v1.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: framework-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: actionlint + contratos
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: actionlint
+        uses: docker://rhysd/actionlint:latest
+        with:
+          args: -color
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validar contratos de los productores
+        shell: bash
+        run: node scripts/validate-contracts.mjs
+
+      - name: Resumen
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### Framework checks"
+            echo ""
+            echo "- actionlint sobre \`.github/workflows/\`"
+            echo "- contratos: \`workflow_call\` exclusivo, \`timeout-minutes\`, \`permissions\` y documentacion en \`docs/workflows.md\`"
+          } >> "$GITHUB_STEP_SUMMARY"

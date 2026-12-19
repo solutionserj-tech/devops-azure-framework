@@ -1,0 +1,313 @@
+name: Reusable CI
+
+# Productor de integracion continua: checkout, setup de runtime, instalacion,
+# lint, typecheck, build, pruebas unitarias e integracion y cobertura.
+# Es el unico productor que no necesita secretos ni permisos de escritura.
+
+on:
+  workflow_call:
+    inputs:
+      runtime:
+        description: 'Runtime del proyecto. v1 solo soporta "node".'
+        type: string
+        required: false
+        default: node
+      runtime-version:
+        description: Version del runtime.
+        type: string
+        required: false
+        default: '22'
+      working-directory:
+        description: Raiz del proyecto dentro del repositorio.
+        type: string
+        required: false
+        default: '.'
+      install-command:
+        description: Comando de instalacion determinista. Vacio omite el paso.
+        type: string
+        required: false
+        default: 'npm ci'
+      lint-command:
+        description: Comando de lint/estilo. Vacio omite el paso.
+        type: string
+        required: false
+        default: 'npm run lint'
+      typecheck-command:
+        description: Comando de verificacion de tipos. Vacio omite el paso.
+        type: string
+        required: false
+        default: ''
+      build-command:
+        description: Comando de compilacion. Vacio omite el paso.
+        type: string
+        required: false
+        default: 'npm run build'
+      test-unit-command:
+        description: Comando de pruebas unitarias. Vacio omite el paso.
+        type: string
+        required: false
+        default: 'npm run test:unit'
+      test-integration-command:
+        description: Comando de pruebas de integracion. Vacio omite el paso.
+        type: string
+        required: false
+        default: 'npm run test:integration'
+      coverage-command:
+        description: Comando que genera el reporte de cobertura. Solo se ejecuta si min-coverage > 0.
+        type: string
+        required: false
+        default: 'npm run test:coverage'
+      min-coverage:
+        description: Umbral minimo de cobertura de lineas en porcentaje. 0 desactiva la verificacion.
+        type: number
+        required: false
+        default: 0
+      coverage-path:
+        description: Resumen de cobertura JSON relativo a working-directory.
+        type: string
+        required: false
+        default: 'coverage/coverage-summary.json'
+      upload-coverage:
+        description: Publicar la carpeta de cobertura como artefacto del run.
+        type: boolean
+        required: false
+        default: true
+      artifact-name:
+        description: Nombre del artefacto de cobertura.
+        type: string
+        required: false
+        default: ci-coverage
+      runs-on:
+        description: Etiqueta del runner.
+        type: string
+        required: false
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Timeout del job en minutos.
+        type: number
+        required: false
+        default: 15
+    outputs:
+      build-status:
+        description: 'success | failure'
+        value: ${{ jobs.ci.outputs.build-status }}
+      test-summary:
+        description: Resumen legible del resultado de cada etapa.
+        value: ${{ jobs.ci.outputs.test-summary }}
+      coverage-pct:
+        description: Porcentaje de lineas cubiertas, o vacio si no se midio.
+        value: ${{ jobs.ci.outputs.coverage-pct }}
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    outputs:
+      build-status: ${{ steps.result.outputs.build-status }}
+      test-summary: ${{ steps.result.outputs.test-summary }}
+      coverage-pct: ${{ steps.coverage.outputs.pct }}
+    steps:
+      - name: Validar runtime soportado
+        shell: bash
+        env:
+          RUNTIME: ${{ inputs.runtime }}
+        run: |
+          set -euo pipefail
+          if [ "$RUNTIME" != "node" ]; then
+            echo "::error::runtime '$RUNTIME' no soportado por reusable-ci.yml v1. Solo 'node'."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node y dependencias
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/setup-node@v1
+        with:
+          node-version: ${{ inputs.runtime-version }}
+          working-directory: ${{ inputs.working-directory }}
+          install-command: ${{ inputs.install-command }}
+
+      # Las etapas usan continue-on-error para que un unico run muestre el
+      # resultado de todas ellas; el paso "result" decide el exito del job.
+      - name: Lint
+        id: lint
+        if: inputs.lint-command != ''
+        continue-on-error: true
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          CMD: ${{ inputs.lint-command }}
+        run: |
+          set -euo pipefail
+          echo "::group::$CMD"
+          bash -c "$CMD"
+          echo "::endgroup::"
+
+      - name: Typecheck
+        id: typecheck
+        if: inputs.typecheck-command != ''
+        continue-on-error: true
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          CMD: ${{ inputs.typecheck-command }}
+        run: |
+          set -euo pipefail
+          echo "::group::$CMD"
+          bash -c "$CMD"
+          echo "::endgroup::"
+
+      - name: Build
+        id: build
+        if: inputs.build-command != ''
+        continue-on-error: true
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          CMD: ${{ inputs.build-command }}
+        run: |
+          set -euo pipefail
+          echo "::group::$CMD"
+          bash -c "$CMD"
+          echo "::endgroup::"
+
+      - name: Pruebas unitarias
+        id: unit
+        if: inputs.test-unit-command != ''
+        continue-on-error: true
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          CMD: ${{ inputs.test-unit-command }}
+        run: |
+          set -euo pipefail
+          echo "::group::$CMD"
+          bash -c "$CMD"
+          echo "::endgroup::"
+
+      - name: Pruebas de integracion
+        id: integration
+        if: inputs.test-integration-command != ''
+        continue-on-error: true
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          CMD: ${{ inputs.test-integration-command }}
+        run: |
+          set -euo pipefail
+          echo "::group::$CMD"
+          bash -c "$CMD"
+          echo "::endgroup::"
+
+      - name: Cobertura
+        id: coverage
+        if: inputs.min-coverage > 0
+        continue-on-error: true
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          CMD: ${{ inputs.coverage-command }}
+          COVERAGE_PATH: ${{ inputs.coverage-path }}
+          MIN_COVERAGE: ${{ inputs.min-coverage }}
+        run: |
+          set -euo pipefail
+          echo "::group::$CMD"
+          bash -c "$CMD"
+          echo "::endgroup::"
+
+          if [ ! -f "$COVERAGE_PATH" ]; then
+            echo "::error::No se encontro el resumen de cobertura en '$COVERAGE_PATH'."
+            exit 1
+          fi
+
+          pct=$(COVERAGE_PATH="$COVERAGE_PATH" node -e \
+            'const fs=require("node:fs");const s=JSON.parse(fs.readFileSync(process.env.COVERAGE_PATH,"utf8"));process.stdout.write(String(s.total.lines.pct))')
+          echo "pct=$pct" >> "$GITHUB_OUTPUT"
+          echo "Cobertura de lineas: ${pct}% (umbral ${MIN_COVERAGE}%)"
+
+          below=$(PCT="$pct" MIN="$MIN_COVERAGE" node -e \
+            'process.stdout.write(String(Number(process.env.PCT) < Number(process.env.MIN)))')
+          if [ "$below" = "true" ]; then
+            echo "::error::Cobertura ${pct}% por debajo del umbral ${MIN_COVERAGE}%."
+            exit 1
+          fi
+
+      - name: Publicar cobertura como artefacto
+        if: always() && inputs.upload-coverage && inputs.min-coverage > 0
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ inputs.working-directory }}/coverage
+          retention-days: 5
+          if-no-files-found: ignore
+
+      - name: Consolidar resultado
+        id: result
+        if: always()
+        shell: bash
+        env:
+          LINT: ${{ steps.lint.outcome }}
+          TYPECHECK: ${{ steps.typecheck.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          UNIT: ${{ steps.unit.outcome }}
+          INTEGRATION: ${{ steps.integration.outcome }}
+          COVERAGE: ${{ steps.coverage.outcome }}
+          COVERAGE_PCT: ${{ steps.coverage.outputs.pct }}
+          MIN_COVERAGE: ${{ inputs.min-coverage }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          failed=0
+          summary=""
+
+          emit() {
+            local label="$1" outcome="$2"
+            case "$outcome" in
+              success)  icon="PASS" ;;
+              skipped|"") icon="SKIP" ;;
+              *)        icon="FAIL"; failed=1 ;;
+            esac
+            summary="${summary}${label}=${icon} "
+            printf '| %s | %s |\n' "$label" "$icon" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          {
+            echo "### CI — ${REPO}@${GITHUB_SHA:0:7}"
+            echo ""
+            echo "| Etapa | Resultado |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          emit lint "$LINT"
+          emit typecheck "$TYPECHECK"
+          emit build "$BUILD"
+          emit unit "$UNIT"
+          emit integration "$INTEGRATION"
+          emit coverage "$COVERAGE"
+
+          if [ -n "${COVERAGE_PCT}" ]; then
+            printf '| cobertura de lineas | %s%% (umbral %s%%) |\n' \
+              "$COVERAGE_PCT" "$MIN_COVERAGE" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          echo "test-summary=${summary% }" >> "$GITHUB_OUTPUT"
+
+          if [ "$failed" -eq 1 ]; then
+            echo "build-status=failure" >> "$GITHUB_OUTPUT"
+            echo "::error::CI fallida: ${summary% }"
+            exit 1
+          fi
+
+          echo "build-status=success" >> "$GITHUB_OUTPUT"
+          echo "CI correcta: ${summary% }"

@@ -1,0 +1,57 @@
+name: Setup Node
+description: >-
+  Configura Node.js con cache de npm e instala dependencias de forma
+  determinista. Operacion pequena compartida por CI, SAST y build de imagen.
+
+inputs:
+  node-version:
+    description: Version de Node.js a instalar.
+    required: false
+    default: '22'
+  working-directory:
+    description: Directorio raiz del proyecto dentro del repositorio.
+    required: false
+    default: '.'
+  install-command:
+    description: Comando de instalacion. Vacio omite la instalacion.
+    required: false
+    default: 'npm ci'
+  cache:
+    description: Gestor de paquetes para la cache de setup-node (npm, yarn, pnpm) o vacio para desactivarla.
+    required: false
+    default: 'npm'
+  cache-dependency-path:
+    description: Ruta al lockfile usado como clave de cache. Vacio usa la deteccion por defecto.
+    required: false
+    default: ''
+
+outputs:
+  cache-hit:
+    description: 'true' si la cache de dependencias se restauro completa.
+    value: ${{ steps.setup.outputs.cache-hit }}
+  node-version:
+    description: Version de Node.js efectivamente instalada.
+    value: ${{ steps.setup.outputs.node-version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js ${{ inputs.node-version }}
+      id: setup
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}
+
+    - name: Instalar dependencias
+      if: inputs.install-command != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CMD: ${{ inputs.install-command }}
+      run: |
+        set -euo pipefail
+        echo "::group::$CMD"
+        bash -c "$CMD"
+        echo "::endgroup::"
