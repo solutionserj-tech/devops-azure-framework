@@ -9,7 +9,7 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 | D-001 | Los reusable workflows viven en el nivel superior de `.github/workflows/` con prefijo por dominio, no en subcarpetas. | GitHub rechaza referencias a workflows en subdirectorios (`workflows must be defined at the top level of the .github/workflows/ directory`). La estructura de §4.1 del plan no es ejecutable tal cual. | 1 |
 | D-002 | Repositorio consumidor `mibanco-challenge-api` como repo git independiente, hermano del framework. | Es la única forma de ejercitar realmente el consumo cross-repo vía `workflow_call` con tag `@v1`, que es lo evaluado. | 1 |
 | D-003 | Stack Node 22 + TypeScript + Express + Vitest. | Coherente con los ejemplos del plan (`node-version: '22'`) y con el resto del workspace; CodeQL soporta `javascript-typescript` sin build dedicado. | 1 |
-| D-004 | Se añaden dos composite actions no previstas en §4.1: `security-gate` y `smoke-test`. | Ambas se consumen desde más de un workflow (PR y release; deploy y rollback). Duplicarlas contradiría el principio de no duplicar YAML. | 1 |
+| D-004 | Se añaden tres composite actions no previstas en §4.1: `security-gate`, `smoke-test` y `setup-trivy`. | Las tres se consumen desde más de un workflow (PR y release; deploy y rollback; SCA e imagen). Duplicarlas contradiría el principio de no duplicar YAML. | 1 / 4 |
 | D-005 | El `environment` protegido se declara **dentro** de `reusable-aks-deploy.yml`. | GitHub no permite `environment:` en un job que usa `uses:`. Las reglas de protección se resuelven igualmente contra el repo consumidor. | 1 |
 | D-006 | La imagen se construye una sola vez y viaja entre jobs como tar OCI (artefacto). | Cumple "no reconstruyas la imagen después del escaneo" manteniendo la separación build / publish en jobs distintos. | 5 |
 | D-007 | El despliegue usa `registry/repo@sha256:<digest>`, nunca el tag. | Garantiza que se despliega exactamente el artefacto escaneado y aprobado. | 6 |
@@ -18,6 +18,15 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 | D-010 | En PR, el escaneo de secretos cubre solo el rango de commits del PR. | Convierte "hallazgo nuevo" en algo determinista sin mantener un baseline de secretos. | 4 |
 | D-011 | Smoke test vía `kubectl port-forward` + `curl` desde el runner. | No requiere egress del clúster hacia Docker Hub ni Ingress público; valida el Service real. | 6 |
 | D-012 | Todos los datos de Azure se parametrizan con `vars.*` y `secrets.*` del repo consumidor. | Regla 6 del plan: no inventar nombres de recursos ni IDs. | 1 |
+| D-013 | Los escáneres corren con `--exit-code 0`: no deciden el bloqueo. | Un único componente (el gate) aplica política y excepciones, de modo que el porqué de cada bloqueo es siempre auditable en el mismo sitio. | 4 |
+| D-014 | La demostración de bloqueo genera un valor aleatorio, no la clave de ejemplo de AWS. | Gitleaks tiene `AKIAIOSFODNN7EXAMPLE` en su allowlist por defecto; usarla haría que el PR saliera limpio y la demostración sería falsa. Verificado contra gitleaks v8.21.2. | 4 |
+| D-015 | Trivy se instala desde la release oficial verificando el checksum SHA-256, en vez de `curl \| sh`. | Un instalador remoto ejecutado sin verificar es el riesgo de cadena de suministro que el framework debe controlar. | 4 |
+| D-016 | Los reusable workflows referencian las composite actions con `@v1` literal. | `uses:` no admite expresiones, así que la referencia no puede parametrizarse. Un cambio de major obliga a actualizar estas referencias dentro del framework. | 4 |
+| D-017 | El motor de gates admite acotar los controles evaluados (`CONTROLS`). | El gate de imagen en `main` no vuelve a ejecutar SAST ni SCA del código fuente; sin acotar, `required_controls` exigiría reportes que no corresponden a esa etapa. | 5 |
+| D-018 | El runtime de la imagen elimina `npm`, `npx` y `yarn` y aplica `apk upgrade`. | El escaneo reportaba 6 CRITICAL y 106 HIGH, casi todas de dependencias de npm que el runtime no usa. Corregir el hallazgo es preferible a exceptuarlo: tras el cambio el escaneo da 0. | 5 |
+| D-019 | Ingress y HPA viven en `k8s/optional/`. | `kubectl apply -f k8s/` no entra en subdirectorios: así no se aplican por defecto y no rompen el despliegue en clústeres sin controlador de Ingress ni `metrics-server`. | 6 |
+| D-020 | El rollback automático deja el job en rojo aunque la reversión tenga éxito. | Un release revertido no es un release correcto; marcarlo en verde ocultaría el fallo y permitiría promocionar. | 6 |
+| D-021 | Se registran dos credenciales federadas: una de rama y otra de environment. | Un job con `environment:` emite el token OIDC con el subject `…:environment:<nombre>`, no con el de la rama. Con una sola, la mitad del pipeline no puede autenticarse. | 8 |
 
 ## Supuestos
 
@@ -38,6 +47,9 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 | R-003 | El tar de imagen como artefacto encarece el run en imágenes grandes. | Imagen multistage con solo `dist/` y dependencias de producción; retención de 5 días. |
 | R-004 | La aprobación del Environment deja el run colgado y consume minutos. | Timeout del job y wait timer configurado en el Environment. |
 | R-005 | `@v1` es un tag móvil: un cambio del framework afecta a todos los consumidores. | Checks propios del framework + posibilidad de fijar SHA en consumidores críticos. |
+| R-006 | Un escáner que falla por causas de infraestructura dejaría el control sin reporte. | `required_controls` hace fallar el gate cuando falta el reporte de un control obligatorio. |
+| R-007 | Nuevas CVE en la imagen base pueden bloquear un release legítimo en cualquier momento. | `apk upgrade` en el build, superficie mínima (sin npm/yarn), `--ignore-unfixed` y excepciones con caducidad para lo que no tenga fix. |
+| R-008 | El despliegue, la aprobación y el rollback no se han ejecutado contra un AKS real. | Todo lo demás está verificado en local y los workflows pasan `actionlint`. Registrado como limitación explícita en el README del consumidor (P-007). |
 
 ## Pendientes
 
@@ -48,3 +60,8 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 | P-003 | Crear el Environment `production` con required reviewers. | Usuario |
 | P-004 | Aplicar la protección de `main` en ambos repos. | Usuario |
 | P-005 | Terraform opcional (+5 pts) para ACR/AKS/identidad. | Fase 9 opcional |
+| P-006 | Ejecutar el PR de demostración del bloqueo y guardar el enlace a ambos runs. | Usuario |
+| P-007 | Validar el despliegue, la aprobación y el rollback contra el AKS real. | Usuario |
+
+Los pendientes P-001 a P-005 están cubiertos paso a paso en
+[`docs/azure-setup.md`](docs/azure-setup.md).

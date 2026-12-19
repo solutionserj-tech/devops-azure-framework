@@ -70,9 +70,14 @@ Esto es lo que separa una excepción de un bypass: tiene dueño, motivo y fecha 
 
 ## 5. Demostración de bloqueo intencional
 
-> **No se usan credenciales reales, tokens válidos ni secretos de Azure.** La cadena empleada es la
-> clave de ejemplo que la propia documentación de AWS publica (`AKIAIOSFODNN7EXAMPLE`): es
-> sintácticamente válida para el detector y notoriamente inválida como credencial.
+> **No se usan credenciales reales, tokens válidos ni secretos de Azure.** El script genera al azar,
+> en el momento, un identificador con la forma sintáctica de un AWS Access Key ID (`AKIA` + 16
+> caracteres). Nunca fue emitido, no lleva *secret key* asociada y no da acceso a nada.
+>
+> **Por qué no se usa la clave de ejemplo de la documentación de AWS** (`AKIAIOSFODNN7EXAMPLE`):
+> Gitleaks la tiene en su *allowlist* por defecto. Verificado contra `gitleaks v8.21.2`, un PR con esa
+> cadena sale **limpio** y la demostración daría una falsa confianza — justo el error que una
+> demostración de bloqueo no puede cometer.
 
 1. Crear la rama de demostración en el repositorio consumidor:
    ```bash
@@ -99,6 +104,23 @@ Esto es lo que separa una excepción de un bypass: tiene dueño, motivo y fecha 
 
 El punto que demuestra el procedimiento no es que Gitleaks encuentre la cadena, sino que **el gate
 convierte el hallazgo en un merge bloqueado** y que el mismo PR vuelve a verde al corregirlo.
+
+### Verificación local del procedimiento
+
+El flujo completo se reproduce sin GitHub, lo que permite validar el gate antes de abrir el PR:
+
+```bash
+# En mibanco-challenge-api
+./scripts/demo-security-gate.sh add
+docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 \
+  detect --source /repo --no-git --redact --exit-code 0 --no-banner \
+  --report-format json --report-path /repo/.artifacts/reports/secrets-report/gitleaks-report.json
+# …y ejecutar gate.mjs con POLICY_JSON/EXCEPTIONS_JSON sobre .artifacts/reports
+```
+
+Resultado comprobado con el secreto presente: `### Security gate — FAIL`, una anotación
+`::error::[secrets] CRITICAL aws-access-token …` y **código de salida 1**.
+Tras `remove`: `### Security gate — PASS` y código de salida 0.
 
 ## 6. Identidad y secretos
 
