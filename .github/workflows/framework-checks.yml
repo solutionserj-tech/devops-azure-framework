@@ -32,6 +32,15 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Validar sintaxis YAML (incluye manifiestos de composite actions)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # actionlint no analiza .github/actions/*/action.yml; sin este paso un
+          # manifiesto que no parsea solo falla en el runner del consumidor.
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 scripts/validate-yaml.py
+
       - name: actionlint
         uses: docker://rhysd/actionlint:latest
         with:
@@ -58,6 +67,7 @@ jobs:
           {
             echo "### Framework checks"
             echo ""
+            echo "- sintaxis YAML de workflows, composite actions, politicas y plantillas"
             echo "- actionlint sobre \`.github/workflows/\`"
             echo "- contratos: \`workflow_call\` exclusivo, \`timeout-minutes\`, \`permissions\` y documentacion en \`docs/workflows.md\`"
             echo "- pruebas del motor de gates (\`node --test\`)"

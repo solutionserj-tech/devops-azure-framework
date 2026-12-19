@@ -27,6 +27,7 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 | D-019 | Ingress y HPA viven en `k8s/optional/`. | `kubectl apply -f k8s/` no entra en subdirectorios: así no se aplican por defecto y no rompen el despliegue en clústeres sin controlador de Ingress ni `metrics-server`. | 6 |
 | D-020 | El rollback automático deja el job en rojo aunque la reversión tenga éxito. | Un release revertido no es un release correcto; marcarlo en verde ocultaría el fallo y permitiría promocionar. | 6 |
 | D-021 | Se registran dos credenciales federadas: una de rama y otra de environment. | Un job con `environment:` emite el token OIDC con el subject `…:environment:<nombre>`, no con el de la rama. Con una sola, la mitad del pipeline no puede autenticarse. | 8 |
+| D-022 | `framework-checks.yml` parsea todo el YAML del repositorio con `scripts/validate-yaml.py`, no solo lo que revisa actionlint. | actionlint analiza `.github/workflows/` pero no los manifiestos `.github/actions/*/action.yml`, y `validate-contracts.mjs` solo comprobaba que existieran. Un manifiesto que no parsea pasaba las dos comprobaciones y solo fallaba al resolverse via `@v1`, en el runner del consumidor. Detectado en la primera ejecucion real del CD. | 8 |
 
 ## Supuestos
 

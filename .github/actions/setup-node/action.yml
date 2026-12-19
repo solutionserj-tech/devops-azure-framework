@@ -27,7 +27,7 @@ inputs:
 
 outputs:
   cache-hit:
-    description: 'true' si la cache de dependencias se restauro completa.
+    description: "Vale 'true' si la cache de dependencias se restauro completa."
     value: ${{ steps.setup.outputs.cache-hit }}
   node-version:
     description: Version de Node.js efectivamente instalada.
