@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+/**
+ * Pruebas del motor de gates. Se ejecutan con el runner nativo de Node
+ * (`node --test tests/`) para no introducir dependencias en el framework.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const GATE = join(here, '..', '.github', 'actions', 'security-gate', 'gate.mjs');
+
+const POLICY = {
+  version: 1,
+  metadata: { name: 'baseline-devsecops' },
+  severity_order: ['unknown', 'low', 'medium', 'high', 'critical'],
+  fail_on: { secrets: 'any', sast: 'high', sca: 'high', image: 'high' },
+  required_controls: ['sast', 'sca', 'secrets'],
+  exceptions: {
+    max_age_days: 90,
+    require_fields: ['id', 'control', 'identifier', 'justification', 'owner', 'expires'],
+  },
+};
+
+function runGate({ fixture, exceptions = { version: 1, exceptions: [] }, policy = POLICY, today = '2026-12-18' }) {
+  const workdir = mkdtempSync(join(tmpdir(), 'gate-'));
+  const outputJson = join(workdir, 'gate-report.json');
+  const result = spawnSync(process.execPath, [GATE], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GITHUB_OUTPUT: join(workdir, 'github_output'),
+      REPORTS_DIR: join(here, 'fixtures', fixture),
+      POLICY_JSON: JSON.stringify(policy),
+      EXCEPTIONS_JSON: JSON.stringify(exceptions),
+      FAIL_ON_OVERRIDE: '',
+      OUTPUT_JSON: outputJson,
+      SUMMARY_MD: join(workdir, 'gate-summary.md'),
+      FAIL_BUILD: 'true',
+      GATE_TODAY: today,
+    },
+  });
+  const report = JSON.parse(readFileSync(outputJson, 'utf8'));
+  rmSync(workdir, { recursive: true, force: true });
+  return { ...result, report };
+}
+
+test('un run limpio pasa el gate y sale con codigo 0', () => {
+  const { status, report } = runGate({ fixture: 'clean' });
+  assert.equal(status, 0);
+  assert.equal(report.status, 'pass');
+  assert.equal(report.totals.blocking, 0);
+});
+
+test('un secreto detectado bloquea con umbral "any"', () => {
+  const { status, report } = runGate({ fixture: 'dirty' });
+  assert.equal(status, 1);
+  assert.equal(report.status, 'fail');
+  assert.equal(report.byControl.secrets.blocking, 1);
+});
+
+test('SAST: bloquea security-severity 9.8 y no bloquea 3.1', () => {
+  const { report } = runGate({ fixture: 'dirty' });
+  assert.equal(report.byControl.sast.total, 2);
+  assert.equal(report.byControl.sast.blocking, 1);
+  assert.equal(report.blockingFindings.find((f) => f.control === 'sast').identifier, 'js/sql-injection');
+});
+
+test('SCA: bloquea CRITICAL y no bloquea MEDIUM con umbral high', () => {
+  const { report } = runGate({ fixture: 'dirty' });
+  assert.equal(report.byControl.sca.total, 2);
+  assert.equal(report.byControl.sca.blocking, 1);
+});
+
+test('una excepcion vigente suprime el hallazgo correspondiente', () => {
+  const { report } = runGate({
+    fixture: 'dirty',
+    exceptions: {
+      version: 1,
+      exceptions: [
+        {
+          id: 'EXC-2026-001',
+          control: 'sca',
+          identifier: 'CVE-2026-1111',
+          scope: 'ejemplo@1.0.0',
+          justification: 'Codigo vulnerable no alcanzable',
+          owner: '@responsable',
+          expires: '2027-01-15',
+        },
+      ],
+    },
+  });
+  assert.equal(report.byControl.sca.blocking, 0);
+  assert.equal(report.byControl.sca.suppressed, 1);
+});
+
+test('una excepcion vencida deja de suprimir y se reporta', () => {
+  const { report } = runGate({
+    fixture: 'dirty',
+    exceptions: {
+      version: 1,
+      exceptions: [
+        {
+          id: 'EXC-2025-009',
+          control: 'sca',
+          identifier: 'CVE-2026-1111',
+          justification: 'Vencida',
+          owner: '@responsable',
+          expires: '2026-01-01',
+        },
+      ],
+    },
+  });
+  assert.equal(report.byControl.sca.blocking, 1);
+  assert.equal(report.expiredExceptions.length, 1);
+});
+
+test('una excepcion sin justificacion es un error de configuracion y falla el gate', () => {
+  const { status, report } = runGate({
+    fixture: 'clean',
+    exceptions: {
+      version: 1,
+      exceptions: [
+        { id: 'EXC-BAD', control: 'sca', identifier: 'CVE-X', owner: '@a', expires: '2027-01-01' },
+      ],
+    },
+  });
+  assert.equal(status, 1);
+  assert.equal(report.status, 'fail');
+  assert.match(report.configErrors[0], /justification/);
+});
+
+test('una excepcion mas alla de max_age_days se rechaza', () => {
+  const { report } = runGate({
+    fixture: 'clean',
+    exceptions: {
+      version: 1,
+      exceptions: [
+        {
+          id: 'EXC-LARGA',
+          control: 'sca',
+          identifier: 'CVE-X',
+          justification: 'Permanente',
+          owner: '@a',
+          expires: '2030-01-01',
+        },
+      ],
+    },
+  });
+  assert.match(report.configErrors[0], /maximo de 90/);
+});
+
+test('falta el reporte de un control obligatorio: el gate falla', () => {
+  const { status, report } = runGate({
+    fixture: 'clean',
+    policy: { ...POLICY, required_controls: ['sast', 'sca', 'secrets', 'image'] },
+  });
+  assert.equal(status, 1);
+  assert.match(report.configErrors[0], /image/);
+});
+
+test('el reporte expone totales y umbral por control', () => {
+  const { report } = runGate({ fixture: 'dirty' });
+  assert.equal(report.byControl.secrets.threshold, 'any');
+  assert.equal(report.byControl.sast.threshold, 'high');
+  assert.equal(report.totals.findings, 5);
+  assert.equal(report.totals.blocking, 3);
+});

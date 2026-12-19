@@ -1,0 +1,21 @@
+# Plantilla de excepciones. Este archivo del framework se mantiene VACIO a
+# proposito: las excepciones pertenecen al repositorio que asume el riesgo,
+# en su propio .security/exceptions.yml.
+#
+# Toda excepcion exige identificador, control, hallazgo, justificacion,
+# responsable y fecha de expiracion. Una lista de exclusiones permanente seria
+# un bypass general del gate y esta explicitamente prohibida por la politica.
+#
+# Ejemplo:
+#
+# version: 1
+# exceptions:
+#   - id: EXC-2026-001
+#     control: sca                  # sast | sca | secrets | image
+#     identifier: CVE-0000-00000    # CVE, regla de CodeQL o regla de Gitleaks
+#     scope: "pkg:npm/ejemplo@1.2.3"  # opcional; limita la excepcion
+#     justification: "Sin fix publicado; el codigo vulnerable no es alcanzable desde la API."
+#     owner: "@usuario-responsable"
+#     expires: "2027-03-31"         # obligatoria; vencida deja de suprimir
+version: 1
+exceptions: []

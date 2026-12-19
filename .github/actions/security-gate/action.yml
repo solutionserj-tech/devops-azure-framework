@@ -1,0 +1,136 @@
+name: Security Gate
+description: >-
+  Evalua los reportes de SAST, SCA, secretos y escaneo de imagen contra la
+  politica del framework, resta las excepciones vigentes del consumidor y
+  decide si bloquea.
+
+inputs:
+  reports-dir:
+    description: Directorio con los reportes descargados del run.
+    required: false
+    default: reports
+  policy-path:
+    description: >-
+      Politica a aplicar. Vacio usa policies/security-policy.yml del framework.
+    required: false
+    default: ''
+  exceptions-path:
+    description: >-
+      Excepciones del repositorio consumidor. Si el archivo no existe se asume
+      que no hay excepciones.
+    required: false
+    default: .security/exceptions.yml
+  fail-on:
+    description: >-
+      Sobreescribe el umbral de la politica para todos los controles
+      (any | low | medium | high | critical | none). Vacio respeta la politica.
+    required: false
+    default: ''
+  fail-build:
+    description: Terminar con codigo 1 cuando hay hallazgos bloqueantes.
+    required: false
+    default: 'true'
+  output-json:
+    description: Ruta del reporte consolidado.
+    required: false
+    default: gate-report.json
+  summary-md:
+    description: Ruta del resumen markdown.
+    required: false
+    default: gate-summary.md
+  append-step-summary:
+    description: Anexar el resumen a GITHUB_STEP_SUMMARY.
+    required: false
+    default: 'true'
+
+outputs:
+  gate-status:
+    description: 'pass | fail'
+    value: ${{ steps.gate.outputs.gate-status }}
+  blocking-count:
+    description: Numero de hallazgos bloqueantes tras aplicar excepciones.
+    value: ${{ steps.gate.outputs.blocking-count }}
+  suppressed-count:
+    description: Numero de hallazgos suprimidos por excepcion vigente.
+    value: ${{ steps.gate.outputs.suppressed-count }}
+  findings-count:
+    description: Numero total de hallazgos normalizados.
+    value: ${{ steps.gate.outputs.findings-count }}
+  report-path:
+    description: Ruta del reporte consolidado en JSON.
+    value: ${{ steps.gate.outputs.report-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Asegurar yq
+      shell: bash
+      run: |
+        set -euo pipefail
+        if command -v yq >/dev/null 2>&1; then
+          echo "yq disponible: $(yq --version)"
+          exit 0
+        fi
+        echo "yq no encontrado; instalando binario fijado."
+        YQ_VERSION=v4.44.6
+        curl -fsSL -o /tmp/yq \
+          "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
+        chmod +x /tmp/yq
+        sudo mv /tmp/yq /usr/local/bin/yq
+        yq --version
+
+    - name: Cargar politica y excepciones
+      id: config
+      shell: bash
+      env:
+        POLICY_PATH: ${{ inputs.policy-path }}
+        EXCEPTIONS_PATH: ${{ inputs.exceptions-path }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+
+        policy="$POLICY_PATH"
+        if [ -z "$policy" ]; then
+          policy="${ACTION_PATH}/../../../policies/security-policy.yml"
+        fi
+        if [ ! -f "$policy" ]; then
+          echo "::error::No se encontro la politica de seguridad en '$policy'."
+          exit 1
+        fi
+        echo "Politica: $policy"
+        yq -o=json '.' "$policy" > /tmp/gate-policy.json
+
+        if [ -f "$EXCEPTIONS_PATH" ]; then
+          echo "Excepciones: $EXCEPTIONS_PATH"
+          yq -o=json '.' "$EXCEPTIONS_PATH" > /tmp/gate-exceptions.json
+        else
+          echo "Sin archivo de excepciones en '$EXCEPTIONS_PATH'; se asume ninguna."
+          echo '{"version":1,"exceptions":[]}' > /tmp/gate-exceptions.json
+        fi
+
+    - name: Evaluar gate
+      id: gate
+      shell: bash
+      env:
+        REPORTS_DIR: ${{ inputs.reports-dir }}
+        FAIL_ON_OVERRIDE: ${{ inputs.fail-on }}
+        OUTPUT_JSON: ${{ inputs.output-json }}
+        SUMMARY_MD: ${{ inputs.summary-md }}
+        FAIL_BUILD: ${{ inputs.fail-build }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        POLICY_JSON="$(cat /tmp/gate-policy.json)" \
+        EXCEPTIONS_JSON="$(cat /tmp/gate-exceptions.json)" \
+        node "${ACTION_PATH}/gate.mjs"
+
+    - name: Anexar resumen
+      if: always() && inputs.append-step-summary == 'true'
+      shell: bash
+      env:
+        SUMMARY_MD: ${{ inputs.summary-md }}
+      run: |
+        set -euo pipefail
+        if [ -f "$SUMMARY_MD" ]; then
+          cat "$SUMMARY_MD" >> "$GITHUB_STEP_SUMMARY"
+        fi

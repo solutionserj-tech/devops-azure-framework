@@ -45,6 +45,9 @@ Checkout, setup del runtime, instalación, lint, build, pruebas unitarias e inte
 | `build-command` | string | no | `npm run build` | Compilación. Vacío = omitir. |
 | `test-unit-command` | string | no | `npm run test:unit` | Pruebas unitarias. |
 | `test-integration-command` | string | no | `npm run test:integration` | Pruebas de integración. |
+| `typecheck-command` | string | no | `""` | Verificación de tipos. Vacío = omitir. |
+| `coverage-command` | string | no | `npm run test:coverage` | Genera el reporte de cobertura; solo corre si `min-coverage > 0`. |
+| `upload-coverage` | boolean | no | `true` | Publicar `coverage/` como artefacto. |
 | `min-coverage` | number | no | `0` | Umbral de líneas %. `0` desactiva la verificación. |
 | `coverage-path` | string | no | `coverage/coverage-summary.json` | Resumen de cobertura relativo a `working-directory`. |
 | `runs-on` | string | no | `ubuntu-latest` | Runner. |
@@ -93,9 +96,10 @@ Análisis de dependencias con Trivy en modo `fs`. Emite JSON (para el gate) y SA
 | Input | Tipo | Req. | Default | Descripción |
 | --- | --- | --- | --- | --- |
 | `scan-path` | string | no | `.` | Ruta a escanear. |
-| `severity-threshold` | string | no | `HIGH` | Severidad mínima reportada (`CRITICAL`,`HIGH`,`MEDIUM`,`LOW`). |
+| `severity-threshold` | string | no | `CRITICAL,HIGH,MEDIUM` | Severidades reportadas. El bloqueo lo decide el gate, no este umbral. |
 | `ignore-unfixed` | boolean | no | `true` | Omitir vulnerabilidades sin fix disponible. |
-| `trivy-version` | string | no | `0.58.1` | Versión fijada de Trivy. |
+| `include-dev-dependencies` | boolean | no | `false` | Incluir dependencias de desarrollo. |
+| `trivy-version` | string | no | `0.58.1` | Versión fijada de Trivy (checksum verificado). |
 | `upload-sarif` | boolean | no | `true` | Subir SARIF a Code Scanning. |
 | `artifact-name` | string | no | `sca-report` | Nombre del artefacto. |
 | `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `15` | |
@@ -146,7 +150,9 @@ excepciones vigentes del consumidor y decide bloqueo. Es el único check que deb
 | `policy-path` | string | no | `""` | Política alternativa en el consumidor. Vacío = política del framework. |
 | `exceptions-path` | string | no | `.security/exceptions.yml` | Excepciones del consumidor (opcional si no existe). |
 | `fail-on` | string | no | `""` | Sobreescribe la severidad mínima de bloqueo de la política. |
-| `artifacts-pattern` | string | no | `*-report,*-sarif` | Patrón de artefactos del run a consolidar. |
+| `artifacts-pattern` | string | no | `*report*` | Patrón de artefactos del run a consolidar. |
+| `fail-build` | boolean | no | `true` | Hacer fallar el job ante hallazgos bloqueantes. |
+| `artifact-name` | string | no | `security-gate-report` | Artefacto con `gate-report.json` y `gate-summary.md`. |
 | `ci-status` / `sast-status` / `sca-status` / `secrets-status` | string | no | `""` | Resultado de los jobs previos, para reflejarlo en el resumen. |
 | `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `10` | |
 
@@ -316,12 +322,14 @@ Permissions del job llamador: `contents: read`, `id-token: write`, `actions: rea
 
 | Acción | Responsabilidad | Inputs principales | Outputs |
 | --- | --- | --- | --- |
-| `actions/setup-node` | Setup de Node con caché npm e instalación determinista. | `node-version`, `working-directory`, `install-command`, `cache` | `cache-hit` |
+| `actions/setup-node` | Setup de Node con caché npm e instalación determinista. | `node-version`, `working-directory`, `install-command`, `cache` | `cache-hit`, `node-version` |
+| `actions/setup-trivy` | Instala una versión fijada de Trivy verificando su checksum SHA-256. | `version`, `install-dir` | `version` |
 | `actions/docker-build` | Buildx + build multistage + export a tar OCI + metadatos. | `context`, `dockerfile`, `image-ref`, `build-args`, `platforms`, `output-tar` | `image-ref`, `tar-path`, `local-digest` |
 | `actions/kubectl-setup` | Instala kubectl fijado y configura contexto/namespace de AKS. | `kubectl-version`, `aks-cluster`, `resource-group`, `namespace` | `context-name` |
 | `actions/security-gate` | Evalúa reportes contra política + excepciones y decide bloqueo. | `reports-dir`, `policy-path`, `exceptions-path`, `fail-on`, `fail-build` | `gate-status`, `blocking-count`, `report-path` |
 | `actions/smoke-test` | Port-forward al Service y verificación de `/health` y `/`. | `namespace`, `target`, `port`, `health-path`, `root-path`, `expected-body`, `retries` | `smoke-status` |
 
-> El plan menciona tres composite actions; se añaden `security-gate` y `smoke-test` porque ambas
-> lógicas se usan desde más de un workflow (PR y release; deploy y rollback) y mantenerlas duplicadas
-> contradiría el principio de no duplicar YAML. Registrado en `DECISIONS.md` (D-004).
+> El plan menciona tres composite actions; se añaden `security-gate`, `smoke-test` y `setup-trivy`
+> porque las tres se consumen desde más de un workflow (PR y release; deploy y rollback; SCA e imagen)
+> y mantenerlas duplicadas contradiría el principio de no duplicar YAML. Registrado en
+> `DECISIONS.md` (D-004).

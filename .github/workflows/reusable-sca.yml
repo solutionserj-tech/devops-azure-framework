@@ -1,0 +1,145 @@
+name: Reusable SCA
+
+# Analisis de composicion de software con Trivy en modo filesystem.
+# Emite JSON (fuente de verdad del gate) y SARIF (para Code Scanning).
+
+on:
+  workflow_call:
+    inputs:
+      scan-path:
+        description: Ruta a escanear.
+        type: string
+        required: false
+        default: '.'
+      severity-threshold:
+        description: Severidad minima reportada (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN).
+        type: string
+        required: false
+        default: 'CRITICAL,HIGH,MEDIUM'
+      ignore-unfixed:
+        description: Omitir vulnerabilidades sin version corregida disponible.
+        type: boolean
+        required: false
+        default: true
+      include-dev-dependencies:
+        description: Incluir dependencias de desarrollo en el analisis.
+        type: boolean
+        required: false
+        default: false
+      trivy-version:
+        description: Version fijada de Trivy.
+        type: string
+        required: false
+        default: '0.58.1'
+      upload-sarif:
+        description: Subir el SARIF a Code Scanning. Desactivar si no hay GHAS.
+        type: boolean
+        required: false
+        default: true
+      artifact-name:
+        description: Nombre del artefacto con los reportes.
+        type: string
+        required: false
+        default: sca-report
+      runs-on:
+        type: string
+        required: false
+        default: ubuntu-latest
+      timeout-minutes:
+        type: number
+        required: false
+        default: 15
+    outputs:
+      report-artifact:
+        description: Nombre del artefacto con trivy-sca.json y trivy-sca.sarif.
+        value: ${{ jobs.sca.outputs.report-artifact }}
+      findings-count:
+        description: Vulnerabilidades reportadas por encima del umbral.
+        value: ${{ jobs.sca.outputs.findings-count }}
+
+permissions:
+  contents: read
+
+jobs:
+  sca:
+    name: SCA (Trivy)
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      security-events: write
+    outputs:
+      report-artifact: ${{ inputs.artifact-name }}
+      findings-count: ${{ steps.scan.outputs.findings }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Instalar Trivy
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/setup-trivy@v1
+        with:
+          version: ${{ inputs.trivy-version }}
+
+      - name: Escanear dependencias
+        id: scan
+        shell: bash
+        env:
+          SCAN_PATH: ${{ inputs.scan-path }}
+          SEVERITY: ${{ inputs.severity-threshold }}
+          IGNORE_UNFIXED: ${{ inputs.ignore-unfixed }}
+          INCLUDE_DEV: ${{ inputs.include-dev-dependencies }}
+        run: |
+          set -euo pipefail
+          mkdir -p sca-report
+
+          args=(fs --scanners vuln --severity "$SEVERITY" --no-progress)
+          [ "$IGNORE_UNFIXED" = "true" ] && args+=(--ignore-unfixed)
+          [ "$INCLUDE_DEV" = "true" ] && args+=(--include-dev-deps)
+
+          # El escaneo se ejecuta dos veces sobre la misma base de datos ya
+          # descargada: JSON para el gate y SARIF para Code Scanning.
+          trivy "${args[@]}" --format json   --output sca-report/trivy-sca.json  "$SCAN_PATH"
+          trivy "${args[@]}" --format sarif  --output sca-report/trivy-sca.sarif "$SCAN_PATH"
+
+          findings=$(node -e '
+            const fs=require("node:fs");
+            const d=JSON.parse(fs.readFileSync("sca-report/trivy-sca.json","utf8"));
+            let n=0;
+            for (const r of d.Results||[]) n += (r.Vulnerabilities||[]).length;
+            process.stdout.write(String(n));
+          ')
+          echo "findings=$findings" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### SCA — Trivy fs"
+            echo ""
+            echo "| Parametro | Valor |"
+            echo "| --- | --- |"
+            echo "| Ruta | \`$SCAN_PATH\` |"
+            echo "| Severidades | \`$SEVERITY\` |"
+            echo "| ignore-unfixed | \`$IGNORE_UNFIXED\` |"
+            echo "| dependencias dev | \`$INCLUDE_DEV\` |"
+            echo "| Vulnerabilidades reportadas | **$findings** |"
+            echo ""
+            echo "La decision de bloqueo la toma \`reusable-security-gates.yml\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Subir SARIF a Code Scanning
+        if: always() && inputs.upload-sarif
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: sca-report/trivy-sca.sarif
+          category: trivy-sca
+
+      - name: Publicar reportes como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: sca-report
+          retention-days: 5
+          if-no-files-found: warn

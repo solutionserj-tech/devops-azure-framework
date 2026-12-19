@@ -1,0 +1,34 @@
+# Politica de seguridad del framework.
+# Es el unico lugar donde se definen los umbrales de bloqueo. Los consumidores
+# NO la editan: si necesitan desviarse, registran una excepcion con caducidad
+# en su propio .security/exceptions.yml.
+version: 1
+
+metadata:
+  name: baseline-devsecops
+  owner: "@solutionserj-tech/platform"
+  updated: "2026-12-18"
+  description: >-
+    Umbrales minimos para el reto tecnico Mibanco. Bloquean el merge en PR y la
+    publicacion/despliegue en main.
+
+# Orden de severidades, de menor a mayor. Define que significa "a partir de".
+severity_order: [unknown, low, medium, high, critical]
+
+# Severidad a partir de la cual un hallazgo BLOQUEA, por control.
+#   any  -> cualquier hallazgo bloquea
+#   none -> el control reporta pero no bloquea
+fail_on:
+  secrets: any       # cualquier secreto detectado bloquea el PR
+  sast: high         # hallazgos Critical o High bloquean el PR
+  sca: high          # vulnerabilidades Critical o High bloquean el PR
+  image: high        # Critical o High bloquean publicacion y despliegue
+
+# Controles cuyo reporte debe existir. Si falta el reporte, el gate falla:
+# un control que no se ejecuto no es un control que paso.
+required_controls: [sast, sca, secrets]
+
+# Reglas que deben cumplir las excepciones del consumidor.
+exceptions:
+  max_age_days: 90
+  require_fields: [id, control, identifier, justification, owner, expires]

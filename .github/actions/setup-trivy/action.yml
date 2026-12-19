@@ -1,0 +1,55 @@
+name: Setup Trivy
+description: >-
+  Instala una version fijada de Trivy desde la release oficial y verifica el
+  checksum SHA-256 antes de usarla. Evita `curl | sh` dentro de un framework
+  cuyo proposito es controlar la cadena de suministro.
+
+inputs:
+  version:
+    description: Version de Trivy sin el prefijo "v".
+    required: false
+    default: '0.58.1'
+  install-dir:
+    description: Directorio de instalacion del binario.
+    required: false
+    default: /usr/local/bin
+
+outputs:
+  version:
+    description: Version instalada, segun `trivy --version`.
+    value: ${{ steps.install.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Instalar Trivy ${{ inputs.version }}
+      id: install
+      shell: bash
+      env:
+        TRIVY_VERSION: ${{ inputs.version }}
+        INSTALL_DIR: ${{ inputs.install-dir }}
+      run: |
+        set -euo pipefail
+
+        if command -v trivy >/dev/null 2>&1 && trivy --version | grep -q "Version: ${TRIVY_VERSION}"; then
+          echo "Trivy ${TRIVY_VERSION} ya instalado."
+          echo "version=${TRIVY_VERSION}" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        workdir="$(mktemp -d)"
+        base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+        archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+
+        curl -fsSL --retry 3 -o "${workdir}/${archive}" "${base}/${archive}"
+        curl -fsSL --retry 3 -o "${workdir}/checksums.txt" "${base}/trivy_${TRIVY_VERSION}_checksums.txt"
+
+        # El checksum se verifica ANTES de descomprimir nada.
+        ( cd "$workdir" && grep " ${archive}\$" checksums.txt | sha256sum -c - )
+
+        tar -xzf "${workdir}/${archive}" -C "$workdir" trivy
+        sudo install -m 0755 "${workdir}/trivy" "${INSTALL_DIR}/trivy"
+        rm -rf "$workdir"
+
+        trivy --version
+        echo "version=${TRIVY_VERSION}" >> "$GITHUB_OUTPUT"

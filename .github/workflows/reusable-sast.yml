@@ -1,0 +1,169 @@
+name: Reusable SAST
+
+# Analisis estatico con CodeQL. El SARIF se publica SIEMPRE como artefacto del
+# run para que el gate pueda evaluarlo sin depender de la API de Code Scanning
+# (que requiere GitHub Advanced Security en repositorios privados).
+
+on:
+  workflow_call:
+    inputs:
+      language:
+        description: Lenguaje CodeQL a analizar.
+        type: string
+        required: false
+        default: javascript-typescript
+      source-path:
+        description: Raiz del analisis dentro del repositorio.
+        type: string
+        required: false
+        default: '.'
+      build-mode:
+        description: 'Modo de build de CodeQL: none | autobuild | manual.'
+        type: string
+        required: false
+        default: none
+      runtime-version:
+        description: Version de Node para los modos autobuild/manual.
+        type: string
+        required: false
+        default: '22'
+      queries:
+        description: Suite de consultas CodeQL.
+        type: string
+        required: false
+        default: security-extended
+      config-file:
+        description: Ruta a una configuracion CodeQL. Vacio usa la configuracion por defecto.
+        type: string
+        required: false
+        default: ''
+      upload-sarif:
+        description: Subir resultados a Code Scanning. Desactivar si no hay GHAS.
+        type: boolean
+        required: false
+        default: true
+      artifact-name:
+        description: Nombre del artefacto con el SARIF.
+        type: string
+        required: false
+        default: sast-sarif
+      runs-on:
+        type: string
+        required: false
+        default: ubuntu-latest
+      timeout-minutes:
+        type: number
+        required: false
+        default: 20
+    outputs:
+      sarif-artifact:
+        description: Nombre del artefacto que contiene el SARIF.
+        value: ${{ jobs.sast.outputs.sarif-artifact }}
+      findings-count:
+        description: Numero total de resultados en el SARIF.
+        value: ${{ jobs.sast.outputs.findings-count }}
+
+permissions:
+  contents: read
+
+jobs:
+  sast:
+    name: SAST (CodeQL)
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    outputs:
+      sarif-artifact: ${{ inputs.artifact-name }}
+      findings-count: ${{ steps.count.outputs.findings }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node y dependencias
+        if: inputs.build-mode != 'none'
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/setup-node@v1
+        with:
+          node-version: ${{ inputs.runtime-version }}
+          working-directory: ${{ inputs.source-path }}
+
+      - name: Inicializar CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ inputs.language }}
+          build-mode: ${{ inputs.build-mode }}
+          queries: ${{ inputs.queries }}
+          config-file: ${{ inputs.config-file }}
+          source-root: ${{ inputs.source-path }}
+
+      - name: Autobuild
+        if: inputs.build-mode == 'autobuild'
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Analizar
+        id: analyze
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:${{ inputs.language }}
+          output: codeql-results
+          upload: ${{ inputs.upload-sarif && 'always' || 'never' }}
+
+      - name: Normalizar nombre del SARIF
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p sast-report
+          found=0
+          for f in codeql-results/*.sarif; do
+            [ -e "$f" ] || continue
+            cp "$f" "sast-report/codeql-$(basename "$f")"
+            found=1
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::warning::CodeQL no produjo ningun SARIF; el gate lo tratara como control no ejecutado."
+          fi
+          ls -la sast-report || true
+
+      - name: Contar hallazgos
+        id: count
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          total=$(node -e '
+            const fs=require("node:fs");
+            let n=0;
+            if (fs.existsSync("sast-report")) {
+              for (const f of fs.readdirSync("sast-report")) {
+                if (!f.endsWith(".sarif")) continue;
+                const doc=JSON.parse(fs.readFileSync("sast-report/"+f,"utf8"));
+                for (const run of doc.runs||[]) n += (run.results||[]).length;
+              }
+            }
+            process.stdout.write(String(n));
+          ')
+          echo "findings=$total" >> "$GITHUB_OUTPUT"
+          {
+            echo "### SAST — CodeQL (${{ inputs.language }})"
+            echo ""
+            echo "- Suite de consultas: \`${{ inputs.queries }}\`"
+            echo "- Resultados en el SARIF: **${total}**"
+            echo "- Subida a Code Scanning: \`${{ inputs.upload-sarif }}\`"
+            echo ""
+            echo "La decision de bloqueo la toma \`reusable-security-gates.yml\` sobre este SARIF."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar SARIF como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: sast-report
+          retention-days: 5
+          if-no-files-found: warn

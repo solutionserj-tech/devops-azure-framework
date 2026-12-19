@@ -1,0 +1,156 @@
+name: Reusable Security Gates
+
+# Consolida los reportes de los controles del run, aplica la politica del
+# framework, resta las excepciones vigentes del consumidor y decide el bloqueo.
+# Es el check que debe exigirse en la proteccion de main del consumidor.
+
+on:
+  workflow_call:
+    inputs:
+      policy-path:
+        description: Politica alternativa dentro del consumidor. Vacio usa la del framework.
+        type: string
+        required: false
+        default: ''
+      exceptions-path:
+        description: Excepciones del consumidor. Si no existe, se asume que no hay.
+        type: string
+        required: false
+        default: .security/exceptions.yml
+      fail-on:
+        description: >-
+          Sobreescribe el umbral de todos los controles
+          (any | low | medium | high | critical | none). Vacio respeta la politica.
+        type: string
+        required: false
+        default: ''
+      artifacts-pattern:
+        description: Patron de artefactos del run a consolidar.
+        type: string
+        required: false
+        default: '*report*'
+      fail-build:
+        description: Hacer fallar el job cuando hay hallazgos bloqueantes.
+        type: boolean
+        required: false
+        default: true
+      ci-status:
+        description: Resultado del job de CI, solo para el resumen.
+        type: string
+        required: false
+        default: ''
+      sast-status:
+        type: string
+        required: false
+        default: ''
+      sca-status:
+        type: string
+        required: false
+        default: ''
+      secrets-status:
+        type: string
+        required: false
+        default: ''
+      artifact-name:
+        description: Nombre del artefacto con el reporte consolidado del gate.
+        type: string
+        required: false
+        default: security-gate-report
+      runs-on:
+        type: string
+        required: false
+        default: ubuntu-latest
+      timeout-minutes:
+        type: number
+        required: false
+        default: 10
+    outputs:
+      gate-status:
+        description: 'pass | fail'
+        value: ${{ jobs.gates.outputs.gate-status }}
+      blocking-count:
+        description: Hallazgos bloqueantes tras aplicar excepciones.
+        value: ${{ jobs.gates.outputs.blocking-count }}
+      findings-count:
+        description: Hallazgos totales normalizados.
+        value: ${{ jobs.gates.outputs.findings-count }}
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    name: Security gates
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      gate-status: ${{ steps.gate.outputs.gate-status }}
+      blocking-count: ${{ steps.gate.outputs.blocking-count }}
+      findings-count: ${{ steps.gate.outputs.findings-count }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Descargar reportes del run
+        uses: actions/download-artifact@v4
+        with:
+          path: reports
+          pattern: ${{ inputs.artifacts-pattern }}
+          merge-multiple: false
+
+      - name: Inventario de reportes recibidos
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Artefactos consolidados:"
+          find reports -type f 2>/dev/null | sort || echo "  (ninguno)"
+
+      - name: Resumen de los controles previos
+        shell: bash
+        env:
+          CI_STATUS: ${{ inputs.ci-status }}
+          SAST_STATUS: ${{ inputs.sast-status }}
+          SCA_STATUS: ${{ inputs.sca-status }}
+          SECRETS_STATUS: ${{ inputs.secrets-status }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Resultado de los jobs del PR"
+            echo ""
+            echo "| Job | Resultado |"
+            echo "| --- | --- |"
+            echo "| ci | ${CI_STATUS:-n/d} |"
+            echo "| sast | ${SAST_STATUS:-n/d} |"
+            echo "| sca | ${SCA_STATUS:-n/d} |"
+            echo "| secrets | ${SECRETS_STATUS:-n/d} |"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Evaluar quality / security gates
+        id: gate
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/security-gate@v1
+        with:
+          reports-dir: reports
+          policy-path: ${{ inputs.policy-path }}
+          exceptions-path: ${{ inputs.exceptions-path }}
+          fail-on: ${{ inputs.fail-on }}
+          fail-build: ${{ inputs.fail-build }}
+          output-json: gate-report.json
+          summary-md: gate-summary.md
+
+      - name: Publicar reporte del gate
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: |
+            gate-report.json
+            gate-summary.md
+          retention-days: 30
+          if-no-files-found: warn

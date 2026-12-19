@@ -46,6 +46,10 @@ jobs:
         shell: bash
         run: node scripts/validate-contracts.mjs
 
+      - name: Pruebas del motor de gates
+        shell: bash
+        run: node --test "tests/**/*.test.mjs"
+
       - name: Resumen
         if: always()
         shell: bash
@@ -56,4 +60,5 @@ jobs:
             echo ""
             echo "- actionlint sobre \`.github/workflows/\`"
             echo "- contratos: \`workflow_call\` exclusivo, \`timeout-minutes\`, \`permissions\` y documentacion en \`docs/workflows.md\`"
+            echo "- pruebas del motor de gates (\`node --test\`)"
           } >> "$GITHUB_STEP_SUMMARY"
