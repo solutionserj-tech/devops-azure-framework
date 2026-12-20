@@ -72,7 +72,7 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 | P-003 | Crear el Environment `production` con required reviewers. | Usuario |
 | P-004 | Aplicar la protección de `main` en ambos repos. | Usuario |
 | P-005 | Terraform opcional (+5 pts) para ACR/AKS/identidad. | Fase 9 opcional |
-| P-006 | Ejecutar el PR de demostración del bloqueo y guardar el enlace a ambos runs. | Usuario |
+| P-006 | ~~Ejecutar el PR de demostración del bloqueo y guardar el enlace a ambos runs.~~ **Resuelto**: [PR #1](https://github.com/solutionserj-tech/mibanco-challenge-api/pull/1), cuatro runs enlazados en `docs/demostracion-bloqueo.md` del consumidor. Resultaron cuatro y no dos: borrar el fichero en un commit posterior deja el PR en rojo igual, porque el escaneo lee el rango `base..head` y el secreto sigue en el historial. | Framework |
 | P-007 | Validar el despliegue, la aprobación y el rollback contra el AKS real. | Usuario |
 | P-008 | ~~Automatizar la revisión de los pines de herramientas.~~ **Resuelto** en D-029: `.github/dependabot.yml` + `tool-pins-check.yml` + `scripts/check-tool-pins.py`. | Framework |
 | P-009 | Decidir si se suben los pines que el chequeo marca desfasados: Gitleaks `8.21.2` → `8.30.1` y yq `4.44.6` → `4.55.1` son seguros; kubectl `1.31.3` → `1.38.0` **no** debe subirse a ciegas, porque tiene que quedar dentro de una versión menor del servidor de AKS, que todavía no se conoce. | Usuario |
