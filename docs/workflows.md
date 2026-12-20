@@ -77,7 +77,7 @@ si el plan lo permite (`upload-sarif`). El gate no depende de la API de Code Sca
 | `queries` | string | no | `security-extended` | Suite de consultas. |
 | `config-file` | string | no | `""` | Ruta a config CodeQL opcional. |
 | `upload-sarif` | boolean | no | `true` | Subir a Code Scanning (requiere GHAS en repos privados). |
-| `artifact-name` | string | no | `sast-sarif` | Nombre del artefacto. |
+| `artifact-name` | string | no | `sast-report` | Nombre del artefacto. Tiene que casar con `artifacts-pattern` del gate (`*report*`), o el gate no lo ve y trata el SAST como control no ejecutado. |
 | `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `20` | |
 
 | Output | Descripción |

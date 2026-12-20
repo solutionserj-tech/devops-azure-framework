@@ -46,7 +46,7 @@ on:
         description: Nombre del artefacto con el SARIF.
         type: string
         required: false
-        default: sast-sarif
+        default: sast-report
       runs-on:
         type: string
         required: false

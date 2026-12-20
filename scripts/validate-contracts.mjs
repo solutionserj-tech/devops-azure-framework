@@ -6,6 +6,7 @@
  *  - un job carece de timeout-minutes o de bloque permissions
  *  - un reusable workflow se ubica en un subdirectorio de .github/workflows
  *  - una composite action carece de README
+ *  - el nombre de un artefacto no casa con lo que el gate consolida
  */
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -66,7 +67,68 @@ for (const file of workflows) {
   }
 }
 
-// 2. Toda composite action debe estar documentada con su README.
+// 2. Los nombres de artefacto tienen que casar con el patron que consolida el gate.
+//    El gate descarga por patron, no por nombre: un artefacto que no casa no llega, y un
+//    control sin reporte se trata como no ejecutado y bloquea. Al reves, un artefacto pesado
+//    que si case se descargaria en cada gate sin servir para nada.
+//    Esto ya paso: el SAST subia su SARIF como `sast-sarif`, que no casa con `*report*`.
+const GATE_WORKFLOW = join(WORKFLOW_DIR, 'reusable-security-gates.yml');
+if (existsSync(GATE_WORKFLOW)) {
+  const gate = readFileSync(GATE_WORKFLOW, 'utf8');
+  const patternMatch = gate.match(/^ {6}artifacts-pattern:[\s\S]*?^ {8}default: '(.+)'$/m);
+  if (!patternMatch) {
+    fail(GATE_WORKFLOW, 'no se encuentra el default de artifacts-pattern');
+  } else {
+    const pattern = patternMatch[1];
+    // Glob simple: solo `*`. Basta para el patron que usa el gate.
+    const rx = new RegExp(`^${pattern.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+
+    // Artefactos que el gate TIENE que ver, con el input que los nombra.
+    const consumed = [
+      ['reusable-sast.yml', 'artifact-name'],
+      ['reusable-sca.yml', 'artifact-name'],
+      ['reusable-secrets.yml', 'artifact-name'],
+      ['reusable-docker-build.yml', 'scan-artifact-name'],
+    ];
+    // Artefactos que el gate NO debe arrastrar: la imagen pesa cientos de MB.
+    const excluded = [
+      ['reusable-ci.yml', 'artifact-name'],
+      ['reusable-docker-build.yml', 'artifact-name'],
+    ];
+
+    const defaultOf = (file, input) => {
+      const path = join(WORKFLOW_DIR, file);
+      if (!existsSync(path)) return null;
+      const content = readFileSync(path, 'utf8');
+      const m = content.match(new RegExp(`^ {6}${input}:[\\s\\S]*?^ {8}default: (.+)$`, 'm'));
+      return m ? m[1].trim().replace(/^['"]|['"]$/g, '') : null;
+    };
+
+    for (const [file, input] of consumed) {
+      const name = defaultOf(file, input);
+      if (name === null) {
+        fail(join(WORKFLOW_DIR, file), `no se encuentra el default de ${input}`);
+      } else if (!rx.test(name)) {
+        fail(
+          join(WORKFLOW_DIR, file),
+          `el artefacto '${name}' no casa con el patron '${pattern}' del gate: el control se trataria como no ejecutado`,
+        );
+      }
+    }
+
+    for (const [file, input] of excluded) {
+      const name = defaultOf(file, input);
+      if (name !== null && rx.test(name)) {
+        fail(
+          join(WORKFLOW_DIR, file),
+          `el artefacto '${name}' casa con el patron '${pattern}' del gate y no deberia: el gate lo descargaria en cada ejecucion`,
+        );
+      }
+    }
+  }
+}
+
+// 3. Toda composite action debe estar documentada con su README.
 if (existsSync(ACTIONS_DIR)) {
   for (const action of readdirSync(ACTIONS_DIR)) {
     const dir = join(ACTIONS_DIR, action);
