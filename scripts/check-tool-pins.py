@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -50,23 +51,56 @@ def pinned(path, pattern):
     return m.group(1), None
 
 
+# Codigos que merecen reintento: la API devuelve 403 o 429 por limite secundario,
+# y los 5xx son transitorios. Paso de verdad: un run abrio un issue diciendo que
+# Trivy era "no comprobable" por un 403 que desde otra IP no se reproducia.
+RETRYABLE = (403, 429, 500, 502, 503, 504)
+ATTEMPTS = 3
+
+
+def _api_message(e):
+    """El motivo que da la propia API, que es lo unico que distingue un limite de un veto."""
+    try:
+        body = json.loads(e.read().decode('utf-8', 'replace'))
+    except Exception:  # noqa: BLE001
+        return ''
+    msg = body.get('message') or ''
+    return msg.split('. ')[0][:120]
+
+
 def latest(repo):
     url = 'https://api.github.com/repos/%s/releases/latest' % repo
-    req = urllib.request.Request(url, headers={
-        'Accept': 'application/vnd.github+json',
-        'User-Agent': 'devops-azure-framework-pin-check',
-    })
-    tok = os.environ.get('GITHUB_TOKEN')
-    if tok:
-        req.add_header('Authorization', 'Bearer %s' % tok)
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            tag = json.load(resp).get('tag_name') or ''
-    except urllib.error.HTTPError as e:
-        return None, 'HTTP %s al consultar %s' % (e.code, repo)
-    except Exception as e:  # noqa: BLE001
-        return None, '%s al consultar %s' % (type(e).__name__, repo)
-    return tag.lstrip('v'), None
+    tok = os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN')
+    last = None
+    for attempt in range(1, ATTEMPTS + 1):
+        req = urllib.request.Request(url, headers={
+            'Accept': 'application/vnd.github+json',
+            'User-Agent': 'devops-azure-framework-pin-check',
+        })
+        if tok:
+            req.add_header('Authorization', 'Bearer %s' % tok)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                tag = json.load(resp).get('tag_name') or ''
+            return tag.lstrip('v'), None
+        except urllib.error.HTTPError as e:
+            detalle = _api_message(e)
+            resto = e.headers.get('x-ratelimit-remaining') if e.headers else None
+            last = 'HTTP %s al consultar %s' % (e.code, repo)
+            if detalle:
+                last += ' (%s)' % detalle
+            if resto is not None:
+                last += ' [peticiones restantes: %s]' % resto
+            if e.code == 404:
+                # El repositorio no existe o no publica releases: reintentar no cambia nada.
+                return None, last
+            if e.code not in RETRYABLE:
+                return None, last
+        except Exception as e:  # noqa: BLE001
+            last = '%s al consultar %s' % (type(e).__name__, repo)
+        if attempt < ATTEMPTS:
+            time.sleep(2 ** attempt)
+    return None, '%s tras %d intentos' % (last, ATTEMPTS)
 
 
 def as_tuple(v):
