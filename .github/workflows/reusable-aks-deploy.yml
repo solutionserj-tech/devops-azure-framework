@@ -47,11 +47,85 @@ on:
         type: string
         required: false
         default: ''
+      manifests-source:
+        description: >-
+          De donde salen los manifiestos. `repo` (por defecto) usa los del
+          repositorio consumidor en `manifests-path`. `framework` los renderiza
+          desde las plantillas que versiona este framework, y entonces el
+          consumidor no necesita ningun YAML de Kubernetes. `none` omite el
+          apply y deja que `kubectl set image` haga el despliegue.
+          El valor por defecto es `repo` para no cambiar el comportamiento de
+          los consumidores que ya existen bajo el alias movil @v1.
+        type: string
+        required: false
+        default: repo
       manifests-path:
-        description: Directorio de manifiestos a aplicar. Vacio omite el apply.
+        description: "Directorio de manifiestos a aplicar con `manifests-source: repo`."
         type: string
         required: false
         default: k8s
+      app-name:
+        description: >-
+          Nombre de la aplicacion, solo con `manifests-source: framework`.
+          Vacio usa `deployment-name`.
+        type: string
+        required: false
+        default: ''
+      container-port:
+        description: "Puerto en el que escucha el contenedor (`manifests-source: framework`)."
+        type: string
+        required: false
+        default: '3000'
+      replicas:
+        description: "Replicas del Deployment (`manifests-source: framework`)."
+        type: string
+        required: false
+        default: '2'
+      cpu-request:
+        description: "Peticion de CPU del contenedor (`manifests-source: framework`)."
+        type: string
+        required: false
+        default: 50m
+      memory-request:
+        description: "Peticion de memoria del contenedor (`manifests-source: framework`)."
+        type: string
+        required: false
+        default: 96Mi
+      cpu-limit:
+        description: "Limite de CPU del contenedor (`manifests-source: framework`)."
+        type: string
+        required: false
+        default: 500m
+      memory-limit:
+        description: "Limite de memoria del contenedor (`manifests-source: framework`)."
+        type: string
+        required: false
+        default: 256Mi
+      grace-period:
+        description: "Segundos de apagado ordenado (`manifests-source: framework`)."
+        type: string
+        required: false
+        default: '30'
+      component:
+        description: "Etiqueta app.kubernetes.io/component (`manifests-source: framework`)."
+        type: string
+        required: false
+        default: api
+      part-of:
+        description: >-
+          Etiqueta app.kubernetes.io/part-of (`manifests-source: framework`).
+          Vacio usa el nombre de la aplicacion.
+        type: string
+        required: false
+        default: ''
+      extra-env:
+        description: >-
+          Variables de entorno propias de la aplicacion, una por linea en
+          formato CLAVE=valor (`manifests-source: framework`). No admite
+          secretos: para eso se usan Secrets de Kubernetes.
+        type: string
+        required: false
+        default: ''
       service-name:
         description: Service para el smoke test. Vacio usa deployment/<deployment-name>.
         type: string
@@ -207,12 +281,53 @@ jobs:
           echo "Revision previa: ${previous_revision:-ninguna}"
           echo "Imagen previa:   ${previous_image:-ninguna}"
 
-      - name: Aplicar manifiestos
-        if: inputs.manifests-path != ''
+      - name: Validar manifests-source
+        shell: bash
+        env:
+          SOURCE: ${{ inputs.manifests-source }}
+        run: |
+          set -euo pipefail
+          case "$SOURCE" in
+            repo|framework|none) echo "manifests-source: ${SOURCE}" ;;
+            *)
+              echo "::error::manifests-source debe ser 'repo', 'framework' o 'none', recibido: ${SOURCE}"
+              exit 1
+              ;;
+          esac
+
+      # Plantillas propiedad del framework: el repositorio consumidor no
+      # necesita ningun YAML de Kubernetes. El endurecimiento no es negociable
+      # porque vive aqui y no en el repositorio de la aplicacion.
+      - name: Renderizar manifiestos del framework
+        id: fw-manifests
+        if: inputs.manifests-source == 'framework'
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/k8s-manifests@v1
+        with:
+          app-name: ${{ inputs.app-name != '' && inputs.app-name || inputs.deployment-name }}
+          image-ref: ${{ inputs.image-ref }}
+          app-version: ${{ inputs.app-version }}
+          container-port: ${{ inputs.container-port }}
+          service-name: ${{ inputs.service-name }}
+          service-port: ${{ inputs.service-port }}
+          replicas: ${{ inputs.replicas }}
+          cpu-request: ${{ inputs.cpu-request }}
+          memory-request: ${{ inputs.memory-request }}
+          cpu-limit: ${{ inputs.cpu-limit }}
+          memory-limit: ${{ inputs.memory-limit }}
+          health-path: ${{ inputs.health-path }}
+          grace-period: ${{ inputs.grace-period }}
+          component: ${{ inputs.component }}
+          part-of: ${{ inputs.part-of }}
+          extra-env: ${{ inputs.extra-env }}
+
+      # Via de escape: un consumidor con necesidades que la plantilla no cubre
+      # (un volumen, un sidecar, un ConfigMap) entrega sus propios manifiestos.
+      - name: Renderizar manifiestos del repositorio
+        id: repo-manifests
+        if: inputs.manifests-source == 'repo' && inputs.manifests-path != ''
         shell: bash
         env:
           MANIFESTS_PATH: ${{ inputs.manifests-path }}
-          NAMESPACE: ${{ inputs.namespace }}
           IMAGE_REF: ${{ inputs.image-ref }}
           APP_VERSION: ${{ inputs.app-version }}
           COMMIT_SHA: ${{ github.sha }}
@@ -255,7 +370,22 @@ jobs:
           cat "$rendered"/*
           echo "::endgroup::"
 
-          kubectl apply -n "$NAMESPACE" -f "$rendered/"
+          echo "manifests-dir=${rendered}" >> "$GITHUB_OUTPUT"
+
+      - name: Aplicar manifiestos
+        if: >-
+          steps.fw-manifests.outputs.manifests-dir != '' ||
+          steps.repo-manifests.outputs.manifests-dir != ''
+        shell: bash
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+          FW_DIR: ${{ steps.fw-manifests.outputs.manifests-dir }}
+          REPO_DIR: ${{ steps.repo-manifests.outputs.manifests-dir }}
+        run: |
+          set -euo pipefail
+          dir="${FW_DIR:-$REPO_DIR}"
+          echo "Aplicando los manifiestos de ${dir}"
+          kubectl apply -n "$NAMESPACE" -f "${dir}/"
 
       - name: Fijar la imagen por digest
         shell: bash

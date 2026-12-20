@@ -99,10 +99,59 @@ on:
         type: string
         required: false
         default: ''
+      manifests-source:
+        description: "Origen de los manifiestos: `repo`, `framework` o `none`."
+        type: string
+        required: false
+        default: repo
       manifests-path:
         type: string
         required: false
         default: k8s
+      app-name:
+        type: string
+        required: false
+        default: ''
+      container-port:
+        type: string
+        required: false
+        default: '3000'
+      replicas:
+        type: string
+        required: false
+        default: '2'
+      cpu-request:
+        type: string
+        required: false
+        default: 50m
+      memory-request:
+        type: string
+        required: false
+        default: 96Mi
+      cpu-limit:
+        type: string
+        required: false
+        default: 500m
+      memory-limit:
+        type: string
+        required: false
+        default: 256Mi
+      grace-period:
+        type: string
+        required: false
+        default: '30'
+      component:
+        type: string
+        required: false
+        default: api
+      part-of:
+        type: string
+        required: false
+        default: ''
+      extra-env:
+        type: string
+        required: false
+        default: ''
       service-name:
         type: string
         required: false
@@ -251,7 +300,19 @@ jobs:
       container-name: ${{ inputs.container-name }}
       image-ref: ${{ needs.publish.outputs.image-ref }}
       app-version: ${{ inputs.app-version }}
+      manifests-source: ${{ inputs.manifests-source }}
       manifests-path: ${{ inputs.manifests-path }}
+      app-name: ${{ inputs.app-name }}
+      container-port: ${{ inputs.container-port }}
+      replicas: ${{ inputs.replicas }}
+      cpu-request: ${{ inputs.cpu-request }}
+      memory-request: ${{ inputs.memory-request }}
+      cpu-limit: ${{ inputs.cpu-limit }}
+      memory-limit: ${{ inputs.memory-limit }}
+      grace-period: ${{ inputs.grace-period }}
+      component: ${{ inputs.component }}
+      part-of: ${{ inputs.part-of }}
+      extra-env: ${{ inputs.extra-env }}
       service-name: ${{ inputs.service-name }}
       service-port: ${{ inputs.service-port }}
       health-path: ${{ inputs.health-path }}

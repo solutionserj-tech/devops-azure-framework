@@ -1,0 +1,219 @@
+name: Render Kubernetes manifests
+description: >-
+  Renderiza los manifiestos de Deployment y Service desde las plantillas que el
+  propio framework versiona, para que el repositorio de la aplicacion no tenga
+  que mantener YAML de Kubernetes. El endurecimiento no es configurable.
+
+inputs:
+  app-name:
+    description: Nombre de la aplicacion. Da nombre al Deployment, al contenedor y al selector.
+    required: true
+  image-ref:
+    description: Referencia de la imagen POR DIGEST (registro/repo@sha256:...).
+    required: true
+  app-version:
+    description: Version de la aplicacion para las etiquetas y la variable APP_VERSION.
+    required: false
+    default: ''
+  container-port:
+    description: Puerto en el que escucha el contenedor.
+    required: false
+    default: '3000'
+  service-name:
+    description: Nombre del Service. Vacio usa el de la aplicacion.
+    required: false
+    default: ''
+  service-port:
+    description: Puerto que publica el Service.
+    required: false
+    default: '80'
+  replicas:
+    description: Numero de replicas del Deployment.
+    required: false
+    default: '2'
+  cpu-request:
+    description: Peticion de CPU del contenedor.
+    required: false
+    default: 50m
+  memory-request:
+    description: Peticion de memoria del contenedor.
+    required: false
+    default: 96Mi
+  cpu-limit:
+    description: Limite de CPU del contenedor.
+    required: false
+    default: 500m
+  memory-limit:
+    description: Limite de memoria del contenedor.
+    required: false
+    default: 256Mi
+  health-path:
+    description: Ruta HTTP usada por las tres sondas.
+    required: false
+    default: /health
+  grace-period:
+    description: Segundos de margen para el apagado ordenado del contenedor.
+    required: false
+    default: '30'
+  component:
+    description: Valor de la etiqueta app.kubernetes.io/component.
+    required: false
+    default: api
+  part-of:
+    description: Valor de app.kubernetes.io/part-of. Vacio usa el de la aplicacion.
+    required: false
+    default: ''
+  extra-env:
+    description: >-
+      Variables de entorno propias de la aplicacion, una por linea en formato
+      CLAVE=valor. Se anaden a las que inyecta el framework. No admite secretos:
+      para eso se usan Secrets de Kubernetes.
+    required: false
+    default: ''
+  output-dir:
+    description: Directorio donde escribir los manifiestos. Vacio crea uno temporal.
+    required: false
+    default: ''
+
+outputs:
+  manifests-dir:
+    description: Directorio con los manifiestos renderizados, listos para kubectl apply.
+    value: ${{ steps.render.outputs.manifests-dir }}
+  image-digest:
+    description: Digest extraido de image-ref.
+    value: ${{ steps.render.outputs.image-digest }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validar que la imagen viene por digest
+      shell: bash
+      env:
+        IMAGE_REF: ${{ inputs.image-ref }}
+      run: |
+        set -euo pipefail
+        case "$IMAGE_REF" in
+          *@sha256:*) ;;
+          *)
+            echo "::error::image-ref debe ser una referencia por digest (registro/repo@sha256:...), recibido: ${IMAGE_REF}"
+            exit 1
+            ;;
+        esac
+
+    - name: Asegurar yq
+      if: inputs.extra-env != ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        if command -v yq >/dev/null 2>&1; then
+          echo "yq disponible: $(yq --version)"
+          exit 0
+        fi
+        echo "yq no encontrado; instalando binario fijado."
+        YQ_VERSION=v4.44.6
+        curl -fsSL -o /tmp/yq \
+          "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
+        chmod +x /tmp/yq
+        sudo mv /tmp/yq /usr/local/bin/yq
+        yq --version
+
+    - name: Renderizar manifiestos
+      id: render
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        OUTPUT_DIR: ${{ inputs.output-dir }}
+        APP_NAME: ${{ inputs.app-name }}
+        APP_COMPONENT: ${{ inputs.component }}
+        IN_PART_OF: ${{ inputs.part-of }}
+        IN_SERVICE_NAME: ${{ inputs.service-name }}
+        APP_VERSION: ${{ inputs.app-version }}
+        IMAGE_REF: ${{ inputs.image-ref }}
+        CONTAINER_PORT: ${{ inputs.container-port }}
+        SERVICE_PORT: ${{ inputs.service-port }}
+        REPLICAS: ${{ inputs.replicas }}
+        CPU_REQUEST: ${{ inputs.cpu-request }}
+        MEMORY_REQUEST: ${{ inputs.memory-request }}
+        CPU_LIMIT: ${{ inputs.cpu-limit }}
+        MEMORY_LIMIT: ${{ inputs.memory-limit }}
+        HEALTH_PATH: ${{ inputs.health-path }}
+        GRACE_PERIOD: ${{ inputs.grace-period }}
+        EXTRA_ENV: ${{ inputs.extra-env }}
+        COMMIT_SHA: ${{ github.sha }}
+        DEPLOYED_BY: ${{ github.actor }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -euo pipefail
+
+        # Valores derivados: el consumidor no tiene que repetirlos.
+        export APP_PART_OF="${IN_PART_OF:-$APP_NAME}"
+        export SERVICE_NAME="${IN_SERVICE_NAME:-$APP_NAME}"
+        export IMAGE_DIGEST="${IMAGE_REF##*@}"
+        export DEPLOYED_AT
+        DEPLOYED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        # Sha corto, igual que en la via del repositorio: una etiqueta de
+        # Kubernetes admite 63 caracteres, pero 7 se lee en `kubectl get`.
+        export APP_VERSION="${APP_VERSION:-${COMMIT_SHA:0:7}}"
+
+        out="${OUTPUT_DIR:-$(mktemp -d)}"
+        mkdir -p "$out"
+
+        # Lista explicita de variables: envsubst no expande nada mas de la
+        # plantilla. Las comillas simples son intencionadas, porque envsubst
+        # espera los nombres literales y no sus valores.
+        # shellcheck disable=SC2016
+        vars='${APP_NAME} ${APP_COMPONENT} ${APP_PART_OF} ${APP_VERSION} ${COMMIT_SHA} ${IMAGE_REF} ${IMAGE_DIGEST} ${RUN_URL} ${DEPLOYED_AT} ${DEPLOYED_BY} ${REPLICAS} ${GRACE_PERIOD} ${CONTAINER_PORT} ${CPU_REQUEST} ${MEMORY_REQUEST} ${CPU_LIMIT} ${MEMORY_LIMIT} ${HEALTH_PATH} ${SERVICE_NAME} ${SERVICE_PORT}'
+
+        for name in deployment service; do
+          envsubst "$vars" < "${ACTION_PATH}/templates/${name}.yaml" > "${out}/${name}.yaml"
+        done
+
+        # Variables propias de la aplicacion. Se anaden con yq y strenv() para
+        # que un valor con comillas, dos puntos o saltos no rompa el YAML ni
+        # permita inyectar claves nuevas.
+        if [ -n "$EXTRA_ENV" ]; then
+          while IFS= read -r line; do
+            line="${line%$'\r'}"
+            if [ -z "${line// /}" ]; then
+              continue
+            fi
+            case "$line" in \#*) continue ;; esac
+            if [ "${line%%=*}" = "$line" ]; then
+              echo "::error::extra-env debe usar CLAVE=valor, recibido: ${line}"
+              exit 1
+            fi
+            K="${line%%=*}" V="${line#*=}" yq -i \
+              '.spec.template.spec.containers[0].env += [{"name": strenv(K), "value": strenv(V)}]' \
+              "${out}/deployment.yaml"
+            echo "env anadida: ${line%%=*}"
+          done <<< "$EXTRA_ENV"
+        fi
+
+        # Si la plantilla o yq dejaran YAML invalido, se detecta aqui y no en
+        # mitad de un kubectl apply a medias.
+        python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet pyyaml
+        python3 - "$out" <<'PY'
+        import sys, os, yaml
+        d = sys.argv[1]
+        for name in sorted(os.listdir(d)):
+            if not name.endswith(('.yaml', '.yml')):
+                continue
+            path = os.path.join(d, name)
+            with open(path, encoding='utf-8') as fh:
+                docs = [doc for doc in yaml.safe_load_all(fh.read()) if doc]
+            if not docs:
+                raise SystemExit('ERROR: %s quedo vacio tras renderizar' % name)
+            for doc in docs:
+                if not doc.get('kind'):
+                    raise SystemExit('ERROR: %s no declara kind' % name)
+            print('%s: %s' % (name, ', '.join(doc['kind'] for doc in docs)))
+        PY
+
+        echo "::group::Manifiestos renderizados"
+        cat "${out}"/*.yaml
+        echo "::endgroup::"
+
+        {
+          echo "manifests-dir=${out}"
+          echo "image-digest=${IMAGE_DIGEST}"
+        } >> "$GITHUB_OUTPUT"

@@ -242,7 +242,16 @@ rollout, ejecuta smoke tests y, ante fallo, hace rollback automático y re-verif
 | `deployment-name` | string | **sí** | — | Deployment a actualizar. |
 | `container-name` | string | no | `""` | Contenedor dentro del pod; vacío = mismo nombre que el Deployment. |
 | `image-ref` | string | **sí** | — | Referencia por digest `registry/repo@sha256:…`. |
-| `manifests-path` | string | no | `k8s` | Manifiestos a aplicar antes del `set image`. Vacío = no aplicar. |
+| `manifests-source` | string | no | `repo` | De dónde salen los manifiestos: `repo`, `framework` o `none`. |
+| `manifests-path` | string | no | `k8s` | Manifiestos del consumidor, solo con `manifests-source: repo`. |
+| `app-name` | string | no | `deployment-name` | Nombre de la aplicación, solo con `manifests-source: framework`. |
+| `container-port` | string | no | `3000` | Puerto del contenedor (`framework`). |
+| `replicas` | string | no | `2` | Réplicas del Deployment (`framework`). |
+| `cpu-request` / `memory-request` | string | no | `50m` / `96Mi` | Peticiones de recursos (`framework`). |
+| `cpu-limit` / `memory-limit` | string | no | `500m` / `256Mi` | Límites de recursos (`framework`). |
+| `grace-period` | string | no | `30` | Segundos de apagado ordenado (`framework`). |
+| `component` / `part-of` | string | no | `api` / `app-name` | Etiquetas estándar (`framework`). |
+| `extra-env` | string | no | vacío | Variables propias, `CLAVE=valor` por línea (`framework`). |
 | `health-path` | string | no | `/health` | Ruta de readiness para el smoke test. |
 | `root-path` | string | no | `/` | Ruta raíz para el smoke test. |
 | `expected-root-body` | string | no | `Hola Mibanco Challenge` | Texto esperado en `GET /`. |
@@ -328,6 +337,7 @@ Permissions del job llamador: `contents: read`, `id-token: write`, `actions: rea
 | `actions/kubectl-setup` | Instala kubectl fijado y configura contexto/namespace de AKS. | `kubectl-version`, `aks-cluster`, `resource-group`, `namespace` | `context-name` |
 | `actions/security-gate` | Evalúa reportes contra política + excepciones y decide bloqueo. | `reports-dir`, `policy-path`, `exceptions-path`, `fail-on`, `fail-build` | `gate-status`, `blocking-count`, `report-path` |
 | `actions/smoke-test` | Port-forward al Service y verificación de `/health` y `/`. | `namespace`, `target`, `port`, `health-path`, `root-path`, `expected-body`, `retries` | `smoke-status` |
+| `actions/k8s-manifests` | Renderiza Deployment y Service desde las plantillas del framework, para que el consumidor no mantenga YAML de Kubernetes. | `app-name`, `image-ref`, `container-port`, `replicas`, recursos, `extra-env` | `manifests-dir`, `image-digest` |
 
 > El plan menciona tres composite actions; se añaden `security-gate`, `smoke-test` y `setup-trivy`
 > porque las tres se consumen desde más de un workflow (PR y release; deploy y rollback; SCA e imagen)

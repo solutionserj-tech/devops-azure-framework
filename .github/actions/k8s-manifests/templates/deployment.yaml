@@ -1,0 +1,123 @@
+# Plantilla de Deployment PROPIEDAD DEL FRAMEWORK.
+#
+# Lo que el consumidor parametriza son las variables ${...}: nombre, puerto,
+# replicas y recursos. Todo lo demas esta fijado a proposito y NO es
+# configurable, porque es el endurecimiento que el gate y la politica dan por
+# supuesto: securityContext, seccomp, capabilities, sistema de archivos de solo
+# lectura, token de service account desmontado y despliegue sin indisponibilidad.
+#
+# Un consumidor que necesite algo que esta plantilla no expone (un volumen, un
+# sidecar, un ConfigMap) no la fuerza: entrega su propio directorio de
+# manifiestos con el input `manifests-path` y esta plantilla deja de usarse.
+#
+# IMAGE_REF llega SIEMPRE por digest (registro/repo@sha256:...), nunca por tag:
+# se despliega exactamente la imagen que el gate escaneo y aprobo.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${APP_NAME}
+  labels:
+    app.kubernetes.io/name: ${APP_NAME}
+    app.kubernetes.io/component: ${APP_COMPONENT}
+    app.kubernetes.io/part-of: ${APP_PART_OF}
+    app.kubernetes.io/version: "${APP_VERSION}"
+    app.kubernetes.io/managed-by: github-actions
+  annotations:
+    # Trazabilidad: desde el cluster se vuelve al commit, al run y al digest.
+    framework.devops/commit: "${COMMIT_SHA}"
+    framework.devops/image-digest: "${IMAGE_DIGEST}"
+    framework.devops/run-url: "${RUN_URL}"
+    framework.devops/deployed-at: "${DEPLOYED_AT}"
+    framework.devops/deployed-by: "${DEPLOYED_BY}"
+spec:
+  replicas: ${REPLICAS}
+  revisionHistoryLimit: 10
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # Sin indisponibilidad durante el despliegue, y un pod extra como maximo.
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ${APP_NAME}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ${APP_NAME}
+        app.kubernetes.io/component: ${APP_COMPONENT}
+        app.kubernetes.io/version: "${APP_VERSION}"
+      annotations:
+        framework.devops/commit: "${COMMIT_SHA}"
+    spec:
+      # Margen para que el apagado ordenado termine las peticiones en vuelo
+      # antes de que kubelet envie SIGKILL.
+      terminationGracePeriodSeconds: ${GRACE_PERIOD}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ${APP_NAME}
+          image: "${IMAGE_REF}"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: ${CONTAINER_PORT}
+              protocol: TCP
+          env:
+            # El framework inyecta lo que el mismo conoce. Las variables propias
+            # de la aplicacion se anaden con el input `extra-env`.
+            - name: PORT
+              value: "${CONTAINER_PORT}"
+            - name: APP_VERSION
+              value: "${APP_VERSION}"
+            - name: COMMIT_SHA
+              value: "${COMMIT_SHA}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            privileged: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: ${CPU_REQUEST}
+              memory: ${MEMORY_REQUEST}
+            limits:
+              cpu: ${CPU_LIMIT}
+              memory: ${MEMORY_LIMIT}
+          # startupProbe cubre un arranque lento sin obligar a relajar los
+          # umbrales de liveness durante toda la vida del pod.
+          startupProbe:
+            httpGet:
+              path: ${HEALTH_PATH}
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 2
+            failureThreshold: 15
+          readinessProbe:
+            httpGet:
+              path: ${HEALTH_PATH}
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: ${HEALTH_PATH}
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            # readOnlyRootFilesystem obliga a montar /tmp como volumen efimero.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

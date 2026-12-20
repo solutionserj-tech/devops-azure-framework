@@ -1,0 +1,23 @@
+# Plantilla de Service PROPIEDAD DEL FRAMEWORK.
+# El nombre del Service se deriva del de la aplicacion salvo que el consumidor
+# lo indique; el resto es fijo.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${SERVICE_NAME}
+  labels:
+    app.kubernetes.io/name: ${APP_NAME}
+    app.kubernetes.io/part-of: ${APP_PART_OF}
+    app.kubernetes.io/managed-by: github-actions
+spec:
+  # ClusterIP por defecto: no se expone nada en publico desde el pipeline. El
+  # smoke test llega al Service por port-forward, sin Ingress ni IP publica.
+  # Exponer la aplicacion es una decision de red, no del despliegue.
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: ${APP_NAME}
+  ports:
+    - name: http
+      port: ${SERVICE_PORT}
+      targetPort: http
+      protocol: TCP
