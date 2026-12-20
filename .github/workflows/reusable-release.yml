@@ -55,6 +55,24 @@ on:
         type: string
         required: false
         default: ''
+      smoke-image:
+        description: Arranca la imagen recien construida y comprueba que responde.
+        type: boolean
+        required: false
+        default: false
+      smoke-container-port:
+        type: string
+        required: false
+        default: '3000'
+      smoke-host-port:
+        type: string
+        required: false
+        default: '3080'
+      smoke-env:
+        description: Variables de entorno del contenedor durante el smoke, CLAVE=valor por linea.
+        type: string
+        required: false
+        default: ''
       scan-severity:
         type: string
         required: false
@@ -258,6 +276,13 @@ jobs:
       app-version: ${{ inputs.app-version }}
       scan-severity: ${{ inputs.scan-severity }}
       fail-on-findings: ${{ inputs.fail-on-image-findings }}
+      smoke-image: ${{ inputs.smoke-image }}
+      smoke-container-port: ${{ inputs.smoke-container-port }}
+      smoke-host-port: ${{ inputs.smoke-host-port }}
+      smoke-health-path: ${{ inputs.health-path }}
+      smoke-root-path: ${{ inputs.root-path }}
+      smoke-expected-body: ${{ inputs.expected-root-body }}
+      smoke-env: ${{ inputs.smoke-env }}
       exceptions-path: ${{ inputs.exceptions-path }}
       runs-on: ${{ inputs.runs-on }}
 

@@ -100,6 +100,13 @@ Análisis de dependencias con Trivy en modo `fs`. Emite JSON (para el gate) y SA
 | `ignore-unfixed` | boolean | no | `true` | Omitir vulnerabilidades sin fix disponible. |
 | `include-dev-dependencies` | boolean | no | `false` | Incluir dependencias de desarrollo. |
 | `trivy-version` | string | no | `0.77.0` | Versión fijada de Trivy (checksum verificado). |
+| `smoke-image` | boolean | no | `false` | Arranca la imagen y comprueba `/health`, `/` y que no corre como root, **antes** del escaneo. |
+| `smoke-container-port` | string | no | `3000` | Puerto del contenedor durante el smoke. |
+| `smoke-host-port` | string | no | `3080` | Puerto local al que se publica. |
+| `smoke-health-path` / `smoke-root-path` | string | no | `/health` / `/` | Rutas comprobadas. |
+| `smoke-expected-body` | string | no | vacío | Texto que debe contener la raíz. Vacío omite la comprobación. |
+| `smoke-retries` | number | no | `15` | Intentos de arranque. |
+| `smoke-env` | string | no | vacío | Variables de entorno del contenedor, `CLAVE=valor` por línea. |
 | `upload-sarif` | boolean | no | `true` | Subir SARIF a Code Scanning. |
 | `artifact-name` | string | no | `sca-report` | Nombre del artefacto. |
 | `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `15` | |

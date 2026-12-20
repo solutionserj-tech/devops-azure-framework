@@ -40,6 +40,51 @@ on:
         type: string
         required: false
         default: linux/amd64
+      smoke-image:
+        description: >-
+          Arranca la imagen recien construida y comprueba que responde, antes de
+          escanearla. Sin esto, nada verifica que la imagen levante: el gate mira
+          vulnerabilidades y las pruebas de integracion corren el codigo en
+          proceso, no el contenedor. Desactivado por defecto para no cambiar el
+          comportamiento de los consumidores que ya existen bajo el alias @v1.
+        type: boolean
+        required: false
+        default: false
+      smoke-container-port:
+        description: Puerto en el que escucha el contenedor.
+        type: string
+        required: false
+        default: '3000'
+      smoke-host-port:
+        description: Puerto local al que se publica el contenedor durante la prueba.
+        type: string
+        required: false
+        default: '3080'
+      smoke-health-path:
+        description: Ruta que debe responder 200.
+        type: string
+        required: false
+        default: /health
+      smoke-root-path:
+        description: Ruta cuyo cuerpo se compara con `smoke-expected-body`.
+        type: string
+        required: false
+        default: /
+      smoke-expected-body:
+        description: Texto que debe contener la respuesta de `smoke-root-path`. Vacio omite la comprobacion.
+        type: string
+        required: false
+        default: ''
+      smoke-retries:
+        description: Intentos de arranque antes de dar la imagen por caida.
+        type: number
+        required: false
+        default: 15
+      smoke-env:
+        description: Variables de entorno para el contenedor, una por linea en formato CLAVE=valor.
+        type: string
+        required: false
+        default: ''
       scan-severity:
         description: Severidades que Trivy reporta sobre la imagen.
         type: string
@@ -103,6 +148,9 @@ on:
       findings-count:
         description: Hallazgos normalizados del escaneo de imagen.
         value: ${{ jobs.build.outputs.findings-count }}
+      smoke-status:
+        description: "'pass', 'fail' o vacio si smoke-image estaba desactivado."
+        value: ${{ jobs.build.outputs.smoke-status }}
 
 permissions:
   contents: read
@@ -120,6 +168,7 @@ jobs:
       image-id: ${{ steps.build.outputs.image-id }}
       scan-status: ${{ steps.gate.outputs.gate-status }}
       findings-count: ${{ steps.gate.outputs.findings-count }}
+      smoke-status: ${{ steps.smoke.outputs.smoke-status }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -172,6 +221,137 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.created=${{ steps.vars.outputs.build-date }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      # Va antes del escaneo a proposito: una imagen que no arranca es un fallo
+      # mas basico que una CVE, y detectarlo aqui ahorra el escaneo completo.
+      - name: Smoke test de la imagen
+        id: smoke
+        if: inputs.smoke-image
+        shell: bash
+        env:
+          IMAGE_REF: ${{ steps.vars.outputs.image-ref }}
+          CPORT: ${{ inputs.smoke-container-port }}
+          HOST_PORT: ${{ inputs.smoke-host-port }}
+          HEALTH_PATH: ${{ inputs.smoke-health-path }}
+          ROOT_PATH: ${{ inputs.smoke-root-path }}
+          EXPECTED_BODY: ${{ inputs.smoke-expected-body }}
+          RETRIES: ${{ inputs.smoke-retries }}
+          SMOKE_ENV: ${{ inputs.smoke-env }}
+        run: |
+          set -euo pipefail
+
+          name="smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cleanup() {
+            docker logs "$name" > /tmp/smoke-container.log 2>&1 || true
+            docker rm -f "$name" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          envargs=()
+          if [ -n "$SMOKE_ENV" ]; then
+            while IFS= read -r line; do
+              line="${line%$'\r'}"
+              if [ -z "${line// /}" ]; then
+                continue
+              fi
+              case "$line" in \#*) continue ;; esac
+              if [ "${line%%=*}" = "$line" ]; then
+                echo "::error::smoke-env debe usar CLAVE=valor, recibido: ${line}"
+                exit 1
+              fi
+              envargs+=(-e "$line")
+            done <<< "$SMOKE_ENV"
+          fi
+
+          echo "Arrancando ${IMAGE_REF} en 127.0.0.1:${HOST_PORT} -> ${CPORT}"
+          docker run -d --name "$name" \
+            -p "127.0.0.1:${HOST_PORT}:${CPORT}" \
+            ${envargs[@]+"${envargs[@]}"} \
+            "$IMAGE_REF"
+
+          base="http://127.0.0.1:${HOST_PORT}"
+          failures=0
+
+          # 1. Que arranque y responda.
+          ready=0
+          for _ in $(seq 1 "$RETRIES"); do
+            if curl -fsS -m 3 -o /tmp/health.body "${base}${HEALTH_PATH}" 2>/dev/null; then
+              ready=1
+              break
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" != "true" ]; then
+              echo "::error::El contenedor se detuvo durante el arranque."
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::La imagen no respondio en ${HEALTH_PATH} tras ${RETRIES} intentos."
+            echo "::group::Logs del contenedor"
+            docker logs "$name" 2>&1 | tail -60 || true
+            echo "::endgroup::"
+            echo "smoke-status=fail" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "OK    ${HEALTH_PATH} responde"
+          head -c 300 /tmp/health.body; echo
+
+          # 2. Que el codigo de estado sea exactamente 200.
+          code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' "${base}${HEALTH_PATH}")"
+          if [ "$code" = "200" ]; then
+            echo "OK    ${HEALTH_PATH} devuelve 200"
+          else
+            echo "::error::${HEALTH_PATH} devolvio ${code}, se esperaba 200"
+            failures=$((failures + 1))
+          fi
+
+          # 3. Que el cuerpo de la raiz sea el exigido.
+          if [ -n "$EXPECTED_BODY" ]; then
+            body="$(curl -fsS -m 5 "${base}${ROOT_PATH}" || true)"
+            if printf '%s' "$body" | grep -qF -- "$EXPECTED_BODY"; then
+              echo "OK    ${ROOT_PATH} contiene el texto esperado"
+            else
+              echo "::error::${ROOT_PATH} no contiene '${EXPECTED_BODY}'. Recibido: $(printf '%s' "$body" | head -c 120)"
+              failures=$((failures + 1))
+            fi
+          fi
+
+          # 4. Que no corra como root. El Dockerfile declara USER, pero hasta
+          #    ahora nada lo comprobaba: un cambio que lo quitase pasaria el gate.
+          user="$(docker inspect -f '{{.Config.User}}' "$name" 2>/dev/null || true)"
+          case "$user" in
+            ''|root|0|0:*)
+              echo "::error::El contenedor corre como root (Config.User='${user}'). El Dockerfile debe declarar USER."
+              failures=$((failures + 1))
+              ;;
+            *)
+              echo "OK    corre como usuario no root: ${user}"
+              ;;
+          esac
+
+          if [ "$failures" -gt 0 ]; then
+            echo "::group::Logs del contenedor"
+            docker logs "$name" 2>&1 | tail -60 || true
+            echo "::endgroup::"
+            echo "smoke-status=fail" >> "$GITHUB_OUTPUT"
+            echo "Comprobaciones fallidas: ${failures}"
+            exit 1
+          fi
+
+          echo "smoke-status=pass" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Smoke test de la imagen"
+            echo ""
+            echo "| Comprobacion | Resultado |"
+            echo "| --- | --- |"
+            echo "| Arranca y responde en \`${HEALTH_PATH}\` | pass |"
+            echo "| \`${HEALTH_PATH}\` devuelve 200 | pass |"
+            if [ -n "$EXPECTED_BODY" ]; then
+              echo "| \`${ROOT_PATH}\` contiene el texto exigido | pass |"
+            fi
+            echo "| No corre como root | \`${user}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Instalar Trivy
         uses: solutionserj-tech/devops-azure-framework/.github/actions/setup-trivy@v1
