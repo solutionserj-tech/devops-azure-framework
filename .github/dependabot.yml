@@ -1,0 +1,20 @@
+version: 2
+
+# Mantiene al dia las actions de terceros que el framework referencia
+# (actions/checkout, actions/setup-node, actions/upload-artifact, azure/login,
+# github/codeql-action). Dependabot NO cubre los binarios que el framework fija
+# por version en inputs o en scripts: Trivy, Gitleaks, yq y kubectl. De esos se
+# ocupa `tool-pins-check.yml`, porque viven en cadenas de texto y no en `uses:`.
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore"
+      include: scope
+    labels:
+      - dependencias
+      - github-actions

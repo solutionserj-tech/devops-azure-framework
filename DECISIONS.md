@@ -34,6 +34,7 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 | D-026 | `reusable-docker-build.yml` arranca la imagen recien construida y comprueba `/health`, `/` y que no corre como root, con el flag `smoke-image`. | Nada verificaba que la imagen levantase. El gate mira vulnerabilidades, las pruebas de integracion corren el codigo en proceso y no el contenedor, y el smoke de AKS llega demasiado tarde, cuando ya hay un cluster de por medio. Una imagen que no arranca pasaba todos los controles. | 9 |
 | D-027 | El smoke de imagen va ANTES del escaneo de Trivy, no despues. | Una imagen que no arranca es un fallo mas basico que una CVE, y detectarlo primero ahorra el escaneo completo. | 9 |
 | D-028 | El smoke comprueba tambien `Config.User` del contenedor. | El Dockerfile declara `USER node`, pero ningun control lo verificaba: un cambio que lo quitase habria pasado el gate de imagen y el despliegue, porque el `securityContext` de Kubernetes exige `runAsNonRoot` pero el pod simplemente no arrancaria, y el fallo aparece en el cluster y no en el build. | 9 |
+| D-029 | Los pines de herramientas se revisan solos: Dependabot para las acciones y un job semanal que compara cada versión fijada contra la última release de su repositorio. | Dependabot no ve una versión que vive dentro de una cadena de un `run:`, que es justo donde están Trivy, Gitleaks, yq y kubectl. El job los lee del fichero y pregunta a la API de GitHub, así que el pin no se queda viejo en silencio. Avisa abriendo un issue; no actualiza nada por su cuenta, porque subir un escáner cambia lo que bloquea. | 9 |
 
 ## Supuestos
 
@@ -57,7 +58,7 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 | R-006 | Un escáner que falla por causas de infraestructura dejaría el control sin reporte. | `required_controls` hace fallar el gate cuando falta el reporte de un control obligatorio. |
 | R-007 | Nuevas CVE en la imagen base pueden bloquear un release legítimo en cualquier momento. | `apk upgrade` en el build, superficie mínima (sin npm/yarn), `--ignore-unfixed` y excepciones con caducidad para lo que no tenga fix. |
 | R-008 | El despliegue, la aprobación y el rollback no se han ejecutado contra un AKS real. | Todo lo demás está verificado en local y los workflows pasan `actionlint`. Registrado como limitación explícita en el README del consumidor (P-007). |
-| R-009 | Fijar la versión de Trivy obliga a mantenerla: una versión inexistente o retirada rompe el SCA y el escaneo de imagen a la vez. | La descarga distingue el 404 y emite un `::error::` que nombra la causa en vez de un `curl 22` mudo. Pendiente de automatizar la revisión periódica del pin (P-008). |
+| R-009 | Fijar la versión de Trivy obliga a mantenerla: una versión inexistente o retirada rompe el SCA y el escaneo de imagen a la vez. | La descarga distingue el 404 y emite un `::error::` que nombra la causa en vez de un `curl 22` mudo. La revisión periódica está automatizada (D-029). |
 | R-010 | Al ser el framework el dueño de los manifiestos, un cambio en la plantilla alcanza a todos los consumidores al mover `v1`. | El render valida el YAML resultante antes de devolverlo, `framework-checks.yml` parsea las plantillas en cada push y el despliegue conserva el rollback automático. Un consumidor que necesite aislarse fija un tag exacto en lugar de `@v1`. |
 
 ## Pendientes
@@ -71,7 +72,8 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 | P-005 | Terraform opcional (+5 pts) para ACR/AKS/identidad. | Fase 9 opcional |
 | P-006 | Ejecutar el PR de demostración del bloqueo y guardar el enlace a ambos runs. | Usuario |
 | P-007 | Validar el despliegue, la aprobación y el rollback contra el AKS real. | Usuario |
-| P-008 | Automatizar la actualización del pin de Trivy (Dependabot o un job programado que compare con la última release). | Framework |
+| P-008 | ~~Automatizar la revisión de los pines de herramientas.~~ **Resuelto** en D-029: `.github/dependabot.yml` + `tool-pins-check.yml` + `scripts/check-tool-pins.py`. | Framework |
+| P-009 | Decidir si se suben los pines que el chequeo marca desfasados: Gitleaks `8.21.2` → `8.30.1` y yq `4.44.6` → `4.55.1` son seguros; kubectl `1.31.3` → `1.38.0` **no** debe subirse a ciegas, porque tiene que quedar dentro de una versión menor del servidor de AKS, que todavía no se conoce. | Usuario |
 
 Los pendientes P-001 a P-005 están cubiertos paso a paso en
 [`docs/azure-setup.md`](docs/azure-setup.md).

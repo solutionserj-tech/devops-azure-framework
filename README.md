@@ -82,14 +82,16 @@ Ejemplo completo de consumidor (CI, CD y rollback): [`mibanco-challenge-api/.git
 
 ```
 .github/
-  workflows/          10 reusable-*.yml + framework-checks.yml (CI propia)
-  actions/            6 composite actions, cada una con su README
+  workflows/          10 reusable-*.yml + framework-checks.yml y tool-pins-check.yml (CI propia)
+  actions/            7 composite actions, cada una con su README
+  dependabot.yml      actualización semanal de las acciones de terceros
 policies/
   security-policy.yml umbrales de bloqueo y reglas de las excepciones
   exceptions.yml      plantilla; vacía a propósito
 templates/kubernetes/ manifiestos de referencia para el consumidor
 tests/                pruebas del motor de gates (node --test, sin dependencias)
-scripts/              validate-contracts.mjs
+scripts/              validate-contracts.mjs, validate-yaml.py,
+                      verify-rendered-manifests.py, check-tool-pins.py
 docs/
 ```
 
@@ -109,9 +111,19 @@ node scripts/validate-contracts.mjs
 
 # Pruebas del motor de gates
 node --test "tests/**/*.test.mjs"
+
+# Sintaxis YAML, incluidos los action.yml que actionlint no parsea
+python scripts/validate-yaml.py
+
+# Pines de herramientas contra la última release de cada una
+python scripts/check-tool-pins.py
 ```
 
-Las tres se ejecutan en `framework-checks.yml`, el check requerido de `main` en este repositorio.
+Las cuatro primeras se ejecutan en `framework-checks.yml`, el check requerido de `main` en este
+repositorio. `check-tool-pins.py` corre aparte, en `tool-pins-check.yml`, los lunes a las 07:00 UTC:
+si algún pin se queda atrás abre —o comenta— un issue en vez de actualizarlo por su cuenta, porque
+subir un escáner cambia lo que bloquea y `kubectl` tiene que seguir dentro de una versión menor del
+servidor de AKS.
 
 ## Versionado
 

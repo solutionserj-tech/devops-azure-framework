@@ -1,0 +1,98 @@
+name: Tool pins check
+
+# Comprueba semanalmente si las versiones de herramientas que el framework fija
+# siguen existiendo y si hay releases mas nuevas.
+#
+# Por que no basta Dependabot: Trivy, Gitleaks, yq y kubectl se fijan por numero
+# de version dentro de cadenas de texto (inputs y scripts), no en `uses:`, asi
+# que Dependabot no los ve. Una version fijada que no existe rompe el pipeline
+# en silencio; paso con Trivy 0.58.1, que devolvia 404 en la descarga.
+#
+# No actualiza nada: abre o actualiza una incidencia. Subir la version de un
+# escaner de seguridad cambia lo que bloquea, y mover `v1` alcanza a todos los
+# consumidores a la vez, asi que la decision sigue siendo de una persona.
+
+on:
+  schedule:
+    # Lunes a las 07:00 UTC, antes de la semana laboral.
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: tool-pins-check
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Versiones fijadas
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Comparar con las ultimas releases
+        id: check
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/check-tool-pins.py --format=markdown | tee /tmp/pins.md
+          echo "exit-code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Anexar al resumen
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### Versiones de herramientas fijadas"
+            cat /tmp/pins.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Abrir o actualizar la incidencia
+        if: steps.check.outcome == 'failure'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Versiones de herramientas desfasadas"
+
+          # Se reutiliza la incidencia abierta en lugar de crear una por semana.
+          existing="$(gh issue list --repo "$REPO" --state open \
+            --search "\"${title}\" in:title" --json number \
+            --jq '.[0].number // empty')"
+
+          {
+            echo "Comprobacion automatica de \`scripts/check-tool-pins.py\`."
+            echo ""
+            cat /tmp/pins.md
+            echo ""
+            echo "Run: ${RUN_URL}"
+            echo ""
+            echo "**Antes de mover un pin**: subir la version de un escaner cambia lo que"
+            echo "bloquea, y mover el alias \`v1\` alcanza a todos los consumidores a la vez."
+            echo "Para \`kubectl\`, la version debe quedar a una minor como mucho de la del"
+            echo "servidor de AKS: la mas reciente no es necesariamente la correcta."
+          } > /tmp/issue.md
+
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$REPO" --body-file /tmp/issue.md
+            echo "Comentario anadido a la incidencia #${existing}"
+          else
+            gh issue create --repo "$REPO" --title "$title" --body-file /tmp/issue.md
+          fi
