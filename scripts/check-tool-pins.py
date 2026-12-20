@@ -51,11 +51,17 @@ def pinned(path, pattern):
     return m.group(1), None
 
 
-# Codigos que merecen reintento: la API devuelve 403 o 429 por limite secundario,
-# y los 5xx son transitorios. Paso de verdad: un run abrio un issue diciendo que
-# Trivy era "no comprobable" por un 403 que desde otra IP no se reproducia.
+# Codigos que merecen reintento: 429 y los 5xx son transitorios, y un 403 puede
+# ser un limite secundario.
 RETRYABLE = (403, 429, 500, 502, 503, 504)
 ATTEMPTS = 3
+
+# Caso real: `aquasecurity` (Trivy) tiene una lista de IPs permitidas en su
+# organizacion, y rechaza con 403 la peticion AUTENTICADA que sale de un runner de
+# GitHub Actions. La misma peticion sin token pasa, porque la lista solo filtra
+# accesos autenticados a recursos de la organizacion. Reintentar con el token no
+# arregla nada; hay que reintentar sin el.
+SIN_TOKEN = ('ip allow list', 'ip allowlist')
 
 
 def _api_message(e):
@@ -94,6 +100,12 @@ def latest(repo):
             if e.code == 404:
                 # El repositorio no existe o no publica releases: reintentar no cambia nada.
                 return None, last
+            if e.code == 403 and tok and any(x in detalle.lower() for x in SIN_TOKEN):
+                # La lista de IPs de la organizacion rechaza la peticion autenticada.
+                # Se reintenta sin token: leer releases de un repositorio publico no
+                # necesita credenciales.
+                tok = None
+                continue
             if e.code not in RETRYABLE:
                 return None, last
         except Exception as e:  # noqa: BLE001
