@@ -72,3 +72,115 @@ jobs:
             echo "- contratos: \`workflow_call\` exclusivo, \`timeout-minutes\`, \`permissions\` y documentacion en \`docs/workflows.md\`"
             echo "- pruebas del motor de gates (\`node --test\`)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Ejecuta de verdad la plantilla de Kubernetes en un runner y comprueba el
+  # resultado. Hace falta porque el render solo ocurre dentro del job de
+  # despliegue, despues de autenticar contra Azure: sin este job, la unica
+  # definicion del Deployment de los consumidores no la verificaria nadie hasta
+  # tener un AKS delante.
+  manifests:
+    name: Plantillas de Kubernetes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Renderizar con los valores por defecto
+        id: defaults
+        uses: ./.github/actions/k8s-manifests
+        with:
+          app-name: check-defaults
+          image-ref: registro.invalid/check@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+      - name: Comprobar el resultado por defecto
+        shell: bash
+        env:
+          DIR: ${{ steps.defaults.outputs.manifests-dir }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 scripts/verify-rendered-manifests.py "$DIR" --app-name check-defaults
+
+      - name: Renderizar con valores propios y extra-env
+        id: custom
+        uses: ./.github/actions/k8s-manifests
+        with:
+          app-name: check-custom
+          image-ref: registro.invalid/check@sha256:1111111111111111111111111111111111111111111111111111111111111111
+          container-port: '8080'
+          replicas: '3'
+          cpu-request: 100m
+          memory-request: 128Mi
+          health-path: /healthz
+          component: worker
+          part-of: suite-de-pruebas
+          extra-env: |
+            SERVICE_NAME=check-custom
+            # un comentario que debe ignorarse
+            NODE_ENV=production
+            CON_SIGNOS=valor: con dos puntos, comillas "y" mas
+
+      - name: Comprobar el resultado parametrizado
+        shell: bash
+        env:
+          DIR: ${{ steps.custom.outputs.manifests-dir }}
+          DIGEST: ${{ steps.custom.outputs.image-digest }}
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-rendered-manifests.py "$DIR" --app-name check-custom
+
+          # Los inputs tienen que haber llegado al manifiesto, y un valor con
+          # dos puntos y comillas no puede romper el YAML ni perderse.
+          python3 - "$DIR" "$DIGEST" <<'PY'
+          import sys, yaml
+          d, digest = sys.argv[1], sys.argv[2]
+          dep = yaml.safe_load(open(d + '/deployment.yaml', encoding='utf-8'))
+          svc = yaml.safe_load(open(d + '/service.yaml', encoding='utf-8'))
+          cnt = dep['spec']['template']['spec']['containers'][0]
+          env = {e['name']: e['value'] for e in cnt['env']}
+          checks = {
+              'replicas 3': dep['spec']['replicas'] == 3,
+              'containerPort 8080': cnt['ports'][0]['containerPort'] == 8080,
+              'PORT 8080': env.get('PORT') == '8080',
+              'health-path /healthz': cnt['livenessProbe']['httpGet']['path'] == '/healthz',
+              'cpu 100m': cnt['resources']['requests']['cpu'] == '100m',
+              'component worker':
+                  dep['metadata']['labels']['app.kubernetes.io/component'] == 'worker',
+              'part-of suite-de-pruebas':
+                  svc['metadata']['labels']['app.kubernetes.io/part-of'] == 'suite-de-pruebas',
+              'extra-env SERVICE_NAME': env.get('SERVICE_NAME') == 'check-custom',
+              'extra-env NODE_ENV': env.get('NODE_ENV') == 'production',
+              'extra-env con dos puntos y comillas intacto':
+                  env.get('CON_SIGNOS') == 'valor: con dos puntos, comillas "y" mas',
+              'el comentario de extra-env se ignoro':
+                  not any(k.startswith('#') for k in env),
+              'output image-digest coincide': cnt['image'].endswith(digest),
+          }
+          bad = [k for k, v in checks.items() if not v]
+          for k, v in checks.items():
+              print('  %s %s' % ('OK   ' if v else 'FALLA', k))
+          if bad:
+              for k in bad:
+                  print('::error::parametrizacion incorrecta: %s' % k)
+              raise SystemExit(1)
+          print('\nLa parametrizacion llega intacta al manifiesto.')
+          PY
+
+      - name: Resumen
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### Plantillas de Kubernetes"
+            echo ""
+            echo "- la action \`k8s-manifests\` se ejecuta en el runner, con valores por defecto y parametrizada"
+            echo "- se comprueba el endurecimiento del manifiesto resultante, no solo que el YAML parsee"
+            echo "- se comprueba que \`extra-env\` llega intacto, comentarios incluidos"
+          } >> "$GITHUB_STEP_SUMMARY"
