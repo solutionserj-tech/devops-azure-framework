@@ -10,7 +10,17 @@ Trunk-based con ramas cortas. `main` es la única rama de larga duración y es s
 | `feat/<slug>` | `main` | PR → `main` | Nueva funcionalidad. |
 | `fix/<slug>` | `main` | PR → `main` | Corrección. |
 | `chore/<slug>` | `main` | PR → `main` | Mantenimiento, docs, CI. |
-| `demo/<slug>` | `main` | PR → `main` (no se mergea) | Demostraciones controladas, p.ej. el bloqueo intencional del gate. |
+| `demo/<slug>` | `main` | PR → `main` | Demostraciones controladas, p.ej. el bloqueo intencional del gate. Su PR arranca en rojo a propósito. |
+
+Una rama `demo/<slug>` es la excepción deliberada al modelo: su pull request empieza en rojo, porque
+el fallo es justamente lo que se quiere enseñar. **Sí puede mergearse** —el [PR #1](https://github.com/solutionserj-tech/mibanco-challenge-api/pull/1) del consumidor lo hizo, y es lo
+que llevó la evidencia a `main`—, pero solo cuando el gate está en verde.
+
+Y para ponerlo en verde no basta con borrar el fichero infractor en un commit posterior: el escaneo
+de secretos lee el rango `base..head`, así que mientras el secreto siga en el historial del PR el
+gate sigue bloqueando, con razón. La vía honesta es rotar el secreto y reescribir el historial de la
+rama. Los cuatro estados por los que pasó están documentados en `docs/demostracion-bloqueo.md` del
+consumidor.
 
 Commits en formato Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `ci:`).
 
