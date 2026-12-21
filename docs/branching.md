@@ -101,6 +101,20 @@ el administrador —historia lineal, prohibición de force push y de borrado, y 
 requeridos— y solo se renuncia a la aprobación humana, que de todas formas no se podía
 satisfacer.
 
+### Estado aplicado
+
+La protección está **activa en ambos repositorios** con una única desviación respecto a los
+payloads de `docs/examples/`: `required_approving_review_count` está en `0`, por el bloqueo
+descrito arriba. Todo lo demás es idéntico, `enforce_admins` incluido.
+
+Esto significa que, a partir de ahora, **ningún cambio llega a `main` por push directo en
+ninguno de los dos repositorios**, ni siquiera desde una cuenta de administración: hay que
+abrir un pull request, los checks requeridos tienen que estar en verde y la rama tiene que
+estar al día. Lo que no se exige es la aprobación de otra persona.
+
+Cuando el repositorio pase a tener más de un mantenedor, el cambio es subir ese campo a `1`,
+que es el valor que traen los payloads de ejemplo.
+
 ### Aplicación vía CLI
 
 ```bash
