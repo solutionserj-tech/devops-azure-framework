@@ -184,3 +184,67 @@ jobs:
             echo "- se comprueba el endurecimiento del manifiesto resultante, no solo que el YAML parsee"
             echo "- se comprueba que \`extra-env\` llega intacto, comentarios incluidos"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Instalar Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.13.0
+          terraform_wrapper: false
+
+      - name: Formato
+        shell: bash
+        working-directory: terraform
+        run: terraform fmt -check -diff -recursive
+
+      # `-backend=false` evita tocar ningun backend: aqui solo se comprueba la forma
+      # de la configuracion contra el esquema real de los proveedores. No hay
+      # credenciales de Azure en este repositorio y no deberia haberlas.
+      - name: Init sin backend
+        shell: bash
+        working-directory: terraform
+        run: terraform init -backend=false -input=false -no-color
+
+      - name: Validate
+        shell: bash
+        working-directory: terraform
+        run: terraform validate -no-color
+
+      # El lock fija los hashes de los proveedores: es control de cadena de
+      # suministro. Si `init` lo modifica, es que no estaba completo en el commit.
+      - name: El lock de proveedores no cambia
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! git diff --quiet -- terraform/.terraform.lock.hcl; then
+            echo "::error file=terraform/.terraform.lock.hcl::El lock cambia al ejecutar init. Ejecuta 'terraform providers lock' y versiona el resultado."
+            git --no-pager diff -- terraform/.terraform.lock.hcl
+            exit 1
+          fi
+          echo "El lock esta completo."
+
+      - name: Resumen
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### Terraform"
+            echo ""
+            echo "- \`fmt -check\` y \`validate\` contra el esquema real de los proveedores"
+            echo "- se comprueba que \`.terraform.lock.hcl\` no cambia al inicializar"
+            echo ""
+            echo "No se ejecuta \`plan\`: exige credenciales de Azure que este repositorio no tiene (P-007)."
+          } >> "$GITHUB_STEP_SUMMARY"
