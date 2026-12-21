@@ -8,6 +8,7 @@
  *  - una composite action carece de README
  *  - el nombre de un artefacto no casa con lo que el gate consolida
  *  - una plantilla de referencia usa una variable que el despliegue no sustituye
+ *  - un check requerido por la proteccion de rama no existe o no corre en pull request
  */
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -156,6 +157,85 @@ if (existsSync(REFERENCE_TEMPLATES) && existsSync(DEPLOY_WORKFLOW)) {
               'Si es una marca para renombrar a mano, escribela sin ${}.',
           );
         }
+      }
+    }
+  }
+}
+
+// 5. Los contextos de la proteccion de rama tienen que existir y correr en pull request.
+//    Un contexto mal escrito no da error al aplicarlo: GitHub acepta cualquier cadena y deja el
+//    PR esperando un check que nunca llega, y deshacerlo exige volver a Settings. Esto ya paso
+//    dos veces en este repositorio: nombres cortos inventados (`ci`, `sast`, `sca`, `secrets`,
+//    `gates`) que no correspondian a ningun job, y `Versiones fijadas`, que existe pero sale de
+//    un workflow con solo `schedule` y `workflow_dispatch`.
+//    El nombre que publica GitHub para un job que invoca un reusable es `<llamante> / <llamado>`;
+//    de los contextos del consumidor solo la mitad derecha vive aqui, y es la que se verifica.
+const PROTECTION = {
+  'docs/examples/branch-protection-framework.json': 'framework-checks.yml',
+  'docs/examples/branch-protection-consumidor.json': null,
+};
+
+function jobNames(file) {
+  const out = [];
+  let inJobs = false;
+  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    if (/^jobs:\s*$/.test(line)) { inJobs = true; continue; }
+    if (inJobs && /^\S/.test(line)) inJobs = false;
+    if (!inJobs) continue;
+    const job = line.match(/^ {2}([A-Za-z0-9_-]+):\s*$/);
+    if (job) { out.push({ id: job[1], name: null }); continue; }
+    const nm = line.match(/^ {4}name:\s{1,}(.+?)\s*$/);
+    if (nm && out.length && out[out.length - 1].name === null) {
+      out[out.length - 1].name = nm[1].replace(/^['"]|['"]$/g, '');
+    }
+  }
+  return out.map((j) => j.name || j.id);
+}
+
+const runsOnPullRequest = (file) => /^ {2}pull_request:/m.test(readFileSync(file, 'utf8'));
+
+// Catalogo: nombre de job -> workflows de este repo que lo declaran.
+const jobCatalog = new Map();
+for (const file of workflows) {
+  for (const name of jobNames(join(WORKFLOW_DIR, file))) {
+    if (!jobCatalog.has(name)) jobCatalog.set(name, []);
+    jobCatalog.get(name).push(file);
+  }
+}
+
+for (const [payload, ownWorkflow] of Object.entries(PROTECTION)) {
+  if (!existsSync(payload)) { fail(payload, 'no existe'); continue; }
+  let contexts;
+  try {
+    contexts = JSON.parse(readFileSync(payload, 'utf8')).required_status_checks.contexts;
+  } catch {
+    fail(payload, 'no es JSON valido o no declara required_status_checks.contexts');
+    continue;
+  }
+  if (!Array.isArray(contexts) || contexts.length === 0) {
+    fail(payload, 'required_status_checks.contexts esta vacio: la proteccion no exigiria ningun check');
+    continue;
+  }
+
+  for (const context of contexts) {
+    // De `<llamante> / <llamado>` solo el llamado se declara en este repositorio.
+    const local = context.includes(' / ') ? context.split(' / ').pop() : context;
+    const declaredIn = jobCatalog.get(local);
+    if (!declaredIn) {
+      fail(payload, `el contexto '${context}' no corresponde a ningun job de ${WORKFLOW_DIR}: el PR esperaria un check que nunca llega`);
+      continue;
+    }
+    // Un contexto sin ' / ' lo produce un workflow propio, que tiene que correr en PR.
+    if (!context.includes(' / ') && !declaredIn.some((f) => runsOnPullRequest(join(WORKFLOW_DIR, f)))) {
+      fail(payload, `el contexto '${context}' sale de ${declaredIn.join(', ')}, que no se dispara por pull_request: exigirlo bloquearia todos los PR`);
+    }
+  }
+
+  // Al reves: un job nuevo en el workflow propio no puede quedarse fuera de la exigencia en silencio.
+  if (ownWorkflow) {
+    for (const name of jobNames(join(WORKFLOW_DIR, ownWorkflow))) {
+      if (!contexts.includes(name)) {
+        fail(payload, `el job '${name}' de ${ownWorkflow} no figura entre los checks requeridos: correria sin gobernar el merge`);
       }
     }
   }
