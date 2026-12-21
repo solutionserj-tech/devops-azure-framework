@@ -6,21 +6,21 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: ${APP_NAME}
+  name: tu-app
   labels:
-    app.kubernetes.io/name: ${APP_NAME}
+    app.kubernetes.io/name: tu-app
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
 spec:
   ingressClassName: nginx
   rules:
-    - host: ${APP_NAME}.example.invalid
+    - host: tu-app.example.invalid
       http:
         paths:
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: ${APP_NAME}
+                name: tu-app
                 port:
                   number: 80

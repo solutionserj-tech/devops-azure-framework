@@ -7,6 +7,7 @@
  *  - un reusable workflow se ubica en un subdirectorio de .github/workflows
  *  - una composite action carece de README
  *  - el nombre de un artefacto no casa con lo que el gate consolida
+ *  - una plantilla de referencia usa una variable que el despliegue no sustituye
  */
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -128,7 +129,39 @@ if (existsSync(GATE_WORKFLOW)) {
   }
 }
 
-// 3. Toda composite action debe estar documentada con su README.
+// 3. Las plantillas de referencia solo pueden usar variables que el despliegue sustituye.
+//    `manifests-path` las aplica tras pasarlas por envsubst con una lista explicita. Una
+//    variable fuera de esa lista llega literal al cluster: `name: ${APP_NAME}` no es un
+//    nombre valido y `kubectl apply` falla. Las marcas que el consumidor renombra a mano
+//    no se escriben como ${...}, justamente para que no se confundan con estas.
+const REFERENCE_TEMPLATES = 'templates/kubernetes';
+const DEPLOY_WORKFLOW = join(WORKFLOW_DIR, 'reusable-aks-deploy.yml');
+if (existsSync(REFERENCE_TEMPLATES) && existsSync(DEPLOY_WORKFLOW)) {
+  const deploy = readFileSync(DEPLOY_WORKFLOW, 'utf8');
+  const listMatch = deploy.match(/^\s*vars='([^']+)'$/m);
+  if (!listMatch) {
+    fail(DEPLOY_WORKFLOW, 'no se encuentra la lista de variables de envsubst');
+  } else {
+    const allowed = new Set(listMatch[1].match(/\$\{[A-Z_]+\}/g) ?? []);
+    if (allowed.size === 0) fail(DEPLOY_WORKFLOW, 'la lista de variables de envsubst esta vacia');
+    for (const file of readdirSync(REFERENCE_TEMPLATES)) {
+      if (!file.endsWith('.yaml') && !file.endsWith('.yml')) continue;
+      const path = join(REFERENCE_TEMPLATES, file);
+      const used = new Set(readFileSync(path, 'utf8').match(/\$\{[A-Z_]+\}/g) ?? []);
+      for (const v of used) {
+        if (!allowed.has(v)) {
+          fail(
+            path,
+            `usa ${v}, que ${DEPLOY_WORKFLOW} no sustituye: llegaria literal al cluster. ` +
+              'Si es una marca para renombrar a mano, escribela sin ${}.',
+          );
+        }
+      }
+    }
+  }
+}
+
+// 4. Toda composite action debe estar documentada con su README.
 if (existsSync(ACTIONS_DIR)) {
   for (const action of readdirSync(ACTIONS_DIR)) {
     const dir = join(ACTIONS_DIR, action);

@@ -5,20 +5,20 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: ${APP_NAME}
+  name: tu-app
   labels:
-    app.kubernetes.io/name: ${APP_NAME}
+    app.kubernetes.io/name: tu-app
     app.kubernetes.io/component: api
-    app.kubernetes.io/part-of: ${PROJECT_NAME}
+    app.kubernetes.io/part-of: tu-proyecto
     app.kubernetes.io/version: "${APP_VERSION}"
     app.kubernetes.io/managed-by: github-actions
   annotations:
     # Trazabilidad: desde el cluster se puede volver al commit, al run y al digest.
-    ${PROJECT_DOMAIN}/commit: "${COMMIT_SHA}"
-    ${PROJECT_DOMAIN}/image-digest: "${IMAGE_DIGEST}"
-    ${PROJECT_DOMAIN}/run-url: "${RUN_URL}"
-    ${PROJECT_DOMAIN}/deployed-at: "${DEPLOYED_AT}"
-    ${PROJECT_DOMAIN}/deployed-by: "${DEPLOYED_BY}"
+    tu-dominio.ejemplo/commit: "${COMMIT_SHA}"
+    tu-dominio.ejemplo/image-digest: "${IMAGE_DIGEST}"
+    tu-dominio.ejemplo/run-url: "${RUN_URL}"
+    tu-dominio.ejemplo/deployed-at: "${DEPLOYED_AT}"
+    tu-dominio.ejemplo/deployed-by: "${DEPLOYED_BY}"
 spec:
   replicas: 2
   revisionHistoryLimit: 10
@@ -29,15 +29,15 @@ spec:
       maxSurge: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: ${APP_NAME}
+      app.kubernetes.io/name: tu-app
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: ${APP_NAME}
+        app.kubernetes.io/name: tu-app
         app.kubernetes.io/component: api
         app.kubernetes.io/version: "${APP_VERSION}"
       annotations:
-        ${PROJECT_DOMAIN}/commit: "${COMMIT_SHA}"
+        tu-dominio.ejemplo/commit: "${COMMIT_SHA}"
     spec:
       # 30s de margen para que el apagado ordenado del servidor termine las
       # peticiones en vuelo antes de que kubelet envie SIGKILL.
@@ -51,7 +51,7 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: ${APP_NAME}
+        - name: tu-app
           image: "${IMAGE_REF}"
           imagePullPolicy: IfNotPresent
           ports:
@@ -62,7 +62,7 @@ spec:
             - name: PORT
               value: "3000"
             - name: SERVICE_NAME
-              value: ${APP_NAME}
+              value: tu-app
             - name: APP_VERSION
               value: "${APP_VERSION}"
             - name: COMMIT_SHA
