@@ -63,12 +63,26 @@ echo "AZURE_CLIENT_ID = $APP_ID"
 Una credencial federada por cada contexto que necesite autenticarse. El `subject` debe coincidir
 **exactamente** con el contexto del run; si no, `azure/login` falla con `AADSTS700213`.
 
+**Antes de componer ningún `subject`, pregúntale el prefijo a GitHub.** Hay dos formatos: el clásico
+lleva los nombres, y el *inmutable* lleva además los IDs numéricos de la organización y del
+repositorio (`repo:<org>@<id>/<repo>@<id>`). El inmutable es **el valor por defecto en los
+repositorios creados desde el 15 de julio de 2026**, y los IDs no se pueden quitar. Componer el
+clásico a mano sobre un repositorio inmutable falla con `AADSTS700213`, y el error no dice qué
+formato esperaba.
+
+```bash
+# Esto devuelve el prefijo exacto, sea cual sea el formato. No lo construyas tu.
+SUBJECT_PREFIX=$(gh api "repos/${GH_ORG}/${GH_REPO}/actions/oidc/customization/sub" \
+  --jq .sub_claim_prefix)
+echo "Prefijo: $SUBJECT_PREFIX"
+```
+
 ```bash
 # Pushes a main -> publicacion en ACR
 az ad app federated-credential create --id "$OBJECT_ID" --parameters "{
   \"name\": \"${GH_REPO}-main\",
   \"issuer\": \"https://token.actions.githubusercontent.com\",
-  \"subject\": \"repo:${GH_ORG}/${GH_REPO}:ref:refs/heads/main\",
+  \"subject\": \"${SUBJECT_PREFIX}:ref:refs/heads/main\",
   \"audiences\": [\"api://AzureADTokenExchange\"]
 }"
 
@@ -77,7 +91,7 @@ az ad app federated-credential create --id "$OBJECT_ID" --parameters "{
 az ad app federated-credential create --id "$OBJECT_ID" --parameters "{
   \"name\": \"${GH_REPO}-env-${DEPLOY_ENVIRONMENT}\",
   \"issuer\": \"https://token.actions.githubusercontent.com\",
-  \"subject\": \"repo:${GH_ORG}/${GH_REPO}:environment:${DEPLOY_ENVIRONMENT}\",
+  \"subject\": \"${SUBJECT_PREFIX}:environment:${DEPLOY_ENVIRONMENT}\",
   \"audiences\": [\"api://AzureADTokenExchange\"]
 }"
 ```
@@ -192,6 +206,7 @@ az acr repository show-tags -n "$ACR_NAME" --repository mibanco-api -o table
 | Síntoma | Causa | Solución |
 | --- | --- | --- |
 | `AADSTS700213: No matching federated identity record` | El `subject` no coincide con el contexto del run. | Comparar con el `sub` del token: el job con `environment:` usa `…:environment:<nombre>`, no `…:ref:refs/heads/main`. |
+| `AADSTS700213` con un subject que lleva `@` y numeros dentro | El repositorio usa **subjects inmutables** y la credencial se creó con el formato clásico. | Punto 1: leer `sub_claim_prefix` de la API y recrear las dos credenciales con él. Con `terraform/`, basta `github_subject_prefix`. |
 | `unauthorized: authentication required` al hacer push | Falta `AcrPush` o el rol aún no se ha propagado. | Revisar `az role assignment list`; la propagación puede tardar minutos. |
 | `error: You must be logged in to the server (Unauthorized)` | Falta el rol sobre el namespace, o falta `kubelogin`. | Verificar `Azure Kubernetes Service RBAC Writer` sobre el namespace. `kubectl-setup` ya instala y aplica `kubelogin`. |
 | `ImagePullBackOff` en el pod | El AKS no puede leer del ACR. | `az aks update --attach-acr`. |

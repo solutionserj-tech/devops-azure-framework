@@ -89,3 +89,19 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "node_pool_max_surge" {
+  description = <<-EOT
+    Nodos extra que AKS puede anadir al actualizar el pool, como numero o como
+    porcentaje. `10%` es lo que AKS aplica por defecto y lo que se declara aqui
+    para que el `plan` salga limpio. Con un solo nodo cualquier porcentaje
+    redondea a uno.
+  EOT
+  type        = string
+  default     = "10%"
+
+  validation {
+    condition     = can(regex("^[1-9][0-9]*%?$", var.node_pool_max_surge))
+    error_message = "Un entero positivo o un porcentaje, por ejemplo `1` o `10%`."
+  }
+}

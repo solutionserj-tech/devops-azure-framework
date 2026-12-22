@@ -3,7 +3,12 @@
 # puede hacer se decide en el modulo access_control.
 
 locals {
-  repository = "${var.github_org}/${var.github_repository}"
+  # GitHub emite dos formatos de `subject`. El clasico lleva los nombres; el
+  # "inmutable" lleva ademas los IDs numericos de la organizacion y del
+  # repositorio, y es el que usan por defecto los repositorios creados desde el
+  # 15 de julio de 2026. Los IDs no se pueden quitar, asi que el prefijo no se
+  # deduce: lo dice GitHub y se copia. Ver var.subject_prefix.
+  subject_prefix = var.subject_prefix != "" ? var.subject_prefix : "repo:${var.github_org}/${var.github_repository}"
 
   # Los dos contextos que se autentican. No es redundancia: `reusable-acr-publish.yml`
   # corre sin environment y emite el token con el subject de la rama, mientras que
@@ -12,11 +17,11 @@ locals {
   federated_credentials = {
     main = {
       display_name = "${var.github_repository}-main"
-      subject      = "repo:${local.repository}:ref:refs/heads/main"
+      subject      = "${local.subject_prefix}:ref:refs/heads/main"
     }
     environment = {
       display_name = "${var.github_repository}-env-${var.deploy_environment}"
-      subject      = "repo:${local.repository}:environment:${var.deploy_environment}"
+      subject      = "${local.subject_prefix}:environment:${var.deploy_environment}"
     }
   }
 }
