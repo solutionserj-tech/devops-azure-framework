@@ -173,4 +173,7 @@ Subirlos no es editar el número: hay que reescribir la invocación —`gitleaks
 es idéntico entre ambas versiones, así que esa parte no afecta al gate.
 
 Para control estricto de cadena de suministro, los consumidores pueden fijar el framework a un SHA
-de commit en lugar de `@v1` (ver [`branching.md`](branching.md#2-versionado-del-framework)).
+de commit en lugar de `@v1`. **Eso fija los workflows reusables, pero no las composite actions**, que
+dentro de los workflows se referencian con `@v1` y seguirían llegando desde el tag móvil. El alcance
+exacto, con la comprobación que lo demuestra, está en
+[`branching.md`](branching.md#qué-fija-realmente-un-sha-y-qué-no) (R-015).

@@ -132,7 +132,8 @@ servidor de AKS.
 ## Versionado
 
 Los consumidores referencian `@v1`, un tag móvil que apunta al último `v1.x.y` estable. Para control
-estricto de cadena de suministro se puede fijar un SHA de commit.
+estricto de cadena de suministro se puede fijar un SHA de commit, que fija los workflows reusables
+pero **no** las composite actions.
 Ver [`docs/branching.md`](docs/branching.md#2-versionado-del-framework).
 
 ## Alcance
