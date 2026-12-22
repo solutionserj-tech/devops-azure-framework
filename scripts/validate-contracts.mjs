@@ -10,6 +10,7 @@
  *  - una plantilla de referencia usa una variable que el despliegue no sustituye
  *  - un check requerido por la proteccion de rama no existe o no corre en pull request
  *  - una composite usa una action de terceros que dependabot.yml no vigila
+ *  - una misma action de terceros convive en dos versiones mayores distintas
  */
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -288,6 +289,48 @@ if (!existsSync(DEPENDABOT)) {
       }
     }
   }
+}
+
+// 7. Una misma action de terceros tiene que usar el mismo mayor en todos los ficheros.
+//    El framework referencia varias desde mas de un sitio: `setup-node` esta en
+//    framework-checks.yml y en su composite, `upload-artifact` en siete workflows,
+//    `codeql-action` en cuatro invocaciones repartidas entre SAST y SCA. Dependabot abre un
+//    PR por fichero, asi que mergear uno y no el otro deja dos mayores conviviendo sin que
+//    nada chille: el CI del framework probando con una version y el consumidor ejecutando
+//    otra. Es el mismo problema que ya tenian los pines de yq y kubectl (D-035).
+//    Las subrutas de un mismo repositorio cuentan como la misma action: `codeql-action/init`
+//    y `codeql-action/analyze` salen del mismo sitio y no pueden ir desacompasadas.
+//    Las referencias al propio framework quedan fuera: usan `@v1` por diseno.
+const USES = /^\s*(?:-\s+)?uses:\s*([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)((?:\/[a-zA-Z0-9_.-]+)*)@(v[0-9]+)/gm;
+const majors = new Map(); // owner/repo -> Map(major -> [donde])
+
+function recogerUses(path) {
+  for (const m of readFileSync(path, 'utf8').matchAll(USES)) {
+    const [, repo, , major] = m;
+    if (repo.startsWith('solutionserj-tech/')) continue;
+    if (!majors.has(repo)) majors.set(repo, new Map());
+    const porMajor = majors.get(repo);
+    if (!porMajor.has(major)) porMajor.set(major, []);
+    porMajor.get(major).push(path);
+  }
+}
+
+for (const file of workflows) recogerUses(join(WORKFLOW_DIR, file));
+if (existsSync(ACTIONS_DIR)) {
+  for (const action of readdirSync(ACTIONS_DIR)) {
+    const manifest = join(ACTIONS_DIR, action, 'action.yml');
+    if (existsSync(manifest)) recogerUses(manifest);
+  }
+}
+
+for (const [repo, porMajor] of majors) {
+  if (porMajor.size < 2) continue;
+  const detalle = [...porMajor.entries()]
+    .sort()
+    .map(([major, donde]) => `${major} en ${[...new Set(donde)].join(', ')}`)
+    .join('; ');
+  fail(repo, `convive en mas de un mayor: ${detalle}. Mergear el bump de un fichero y no el del `
+    + 'otro deja el CI del framework probando con una version y el consumidor ejecutando otra');
 }
 
 if (errors.length > 0) {
