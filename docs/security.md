@@ -141,10 +141,31 @@ Tras `remove`: `### Security gate — PASS` y código de salida 0.
 | Componente | Versión | Verificación |
 | --- | --- | --- |
 | Trivy | `0.77.0` | Checksum SHA-256 de la release oficial antes de descomprimir. |
-| Gitleaks | `v8.21.2` | Imagen de contenedor fijada por tag de versión. |
+| Gitleaks | `v8.21.2` | Imagen de contenedor fijada por tag de versión. **Retenida**, ver abajo. |
 | CodeQL | `github/codeql-action@v3` | Acción oficial de GitHub. |
-| `yq` | `v4.44.6` | Solo si no viene preinstalado en el runner. |
+| `yq` | `v4.55.1` | Solo si no viene preinstalado en el runner. |
+| kubectl | `v1.31.3` | **Retenida**, ver abajo. |
 | Acciones oficiales | `@v4` (`checkout`, `setup-node`, `upload-artifact`, `download-artifact`) | Tag mayor. |
+
+Dependabot no ve estos números: no están en un `uses:`, sino dentro de cadenas de texto. Por eso
+`tool-pins-check.yml` los compara cada lunes con la última release, con `scripts/check-tool-pins.py`.
+
+### Pines retenidos a propósito
+
+Dos no están al día, y no es un descuido. El chequeo los trata aparte: no cuentan como problema
+mientras el motivo siga vigente, pero vuelven a avisar en cuanto upstream publique algo posterior a
+lo que se revisó, o venza la fecha. Es el mismo diseño que las excepciones de
+`.security/exceptions.yml`: motivo explícito y caducidad, para que una decisión razonada no se
+convierta en permanente por inercia ni deje el aviso semanal en rojo hasta que nadie lo lea.
+
+| Herramienta | Fijada | Última | Por qué se retiene | Revisar antes de |
+| --- | --- | --- | --- | --- |
+| Gitleaks | `8.21.2` | `8.30.1` | No es un bump, es una migración de CLI: el subcomando `detect` ya no existe, y la detección de claves `AKIA…` cambia (R-014). | 2027-03-31 |
+| kubectl | `1.31.3` | `1.38.0` | Tiene que quedar dentro de una versión menor del servidor de AKS, que todavía no se conoce (P-007). | 2027-03-31 |
+
+Subirlos no es editar el número: hay que reescribir la invocación —`gitleaks git <ruta>` en lugar de
+`gitleaks detect --source <ruta>`— y comprobar qué reglas cambiaron. El esquema del informe JSON sí
+es idéntico entre ambas versiones, así que esa parte no afecta al gate.
 
 Para control estricto de cadena de suministro, los consumidores pueden fijar el framework a un SHA
 de commit en lugar de `@v1` (ver [`branching.md`](branching.md#2-versionado-del-framework)).

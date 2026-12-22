@@ -3,6 +3,11 @@
 Todos los valores entre `<…>` son tuyos. **Este documento no inventa ningún nombre de recurso ni ID.**
 Define las variables una vez y copia los bloques tal cual.
 
+> **Hay una alternativa automatizada.** [`terraform/`](../terraform/) crea exactamente lo mismo y
+> además imprime los comandos de `gh` que configuran el repositorio consumidor. Usa un camino o el
+> otro, no los dos sobre los mismos recursos. Este documento sigue siendo la referencia: es el que
+> explica *por qué* cada permiso es el que es.
+
 ```bash
 # ---- Rellena esto ----
 export SUBSCRIPTION_ID="<tu-subscription-id>"
