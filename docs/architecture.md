@@ -106,5 +106,6 @@ Cadena verificable: `commit SHA → run de Actions → tag de imagen → digest 
 ## 7. Versionado del framework
 
 Los consumidores referencian `@v1` (tag móvil mayor) en el flujo normal y pueden fijar un SHA
-(`@<sha-de-commit>`) cuando se requiera control estricto de supply chain. Las acciones de terceros
+(`@<sha-de-commit>`) cuando se requiera control estricto de supply chain, con la limitación de que un
+SHA no alcanza a las composite actions (R-015, detalle en `docs/branching.md`). Las acciones de terceros
 dentro del framework se fijan por versión mayor documentada en `docs/security.md`.
