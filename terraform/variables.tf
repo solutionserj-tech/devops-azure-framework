@@ -1,5 +1,17 @@
-# Ningun nombre de recurso lleva valor por defecto. Los defaults que si existen son
-# decisiones de politica o de coste, no identidades, y estan justificados uno a uno.
+# Entradas de la raiz, agrupadas por responsabilidad y en el mismo orden en que
+# main.tf compone los modulos.
+#
+# Ningun nombre de recurso lleva valor por defecto. Los defaults que si existen
+# son decisiones de politica o de coste, no identidades, y estan justificados uno
+# a uno.
+#
+# Las validaciones de formato viven en el modulo que usa el valor, no aqui: es el
+# modulo el que conoce la regla, y repetirla en los dos sitios garantiza que un
+# dia discrepen.
+
+# ---------------------------------------------------------------------------
+# Donde se crea todo
+# ---------------------------------------------------------------------------
 
 variable "subscription_id" {
   description = "Subscription de Azure donde se crea todo."
@@ -21,15 +33,24 @@ variable "location" {
   type        = string
 }
 
-variable "acr_name" {
-  description = "Nombre del ACR, sin el sufijo .azurecr.io. Global, 5-50 caracteres alfanumericos en minuscula."
-  type        = string
+# ---------------------------------------------------------------------------
+# Registro de contenedores
+# ---------------------------------------------------------------------------
 
-  validation {
-    condition     = can(regex("^[a-z0-9]{5,50}$", var.acr_name))
-    error_message = "El nombre del ACR solo admite minusculas y digitos, entre 5 y 50 caracteres. Azure rechaza guiones aqui."
-  }
+variable "acr_name" {
+  description = "Nombre del ACR, sin el sufijo .azurecr.io. Es global en todo Azure."
+  type        = string
 }
+
+variable "acr_sku" {
+  description = "SKU del ACR. Basic basta para el reto; Premium solo aporta geo-replicacion y private link."
+  type        = string
+  default     = "Basic"
+}
+
+# ---------------------------------------------------------------------------
+# Cluster de Kubernetes
+# ---------------------------------------------------------------------------
 
 variable "aks_cluster_name" {
   description = "Nombre del cluster de AKS."
@@ -41,35 +62,8 @@ variable "aks_namespace" {
   type        = string
 }
 
-variable "github_org" {
-  description = "Organizacion de GitHub duena del repositorio consumidor."
-  type        = string
-}
-
-variable "github_repository" {
-  description = "Repositorio consumidor, solo el nombre."
-  type        = string
-}
-
-variable "deploy_environment" {
-  description = <<-EOT
-    Environment protegido de GitHub. Tiene que coincidir EXACTAMENTE con el nombre del
-    environment en GitHub: de el sale el `subject` de la segunda credencial federada.
-  EOT
-  type        = string
-  default     = "production"
-}
-
-# ---- Decisiones de coste y politica, no identidades ----
-
-variable "acr_sku" {
-  description = "SKU del ACR. Basic basta para el reto; Premium solo aporta geo-replicacion y private link."
-  type        = string
-  default     = "Basic"
-}
-
 variable "aks_node_count" {
-  description = "Nodos del pool por defecto. Dos para que `maxUnavailable: 0` pueda reprogramar durante un rollout."
+  description = "Nodos del pool por defecto."
   type        = number
   default     = 2
 }
@@ -82,11 +76,12 @@ variable "aks_vm_size" {
 
 variable "aks_kubernetes_version" {
   description = <<-EOT
-    Version de Kubernetes. Vacio deja que AKS elija la por defecto. Si la fijas,
-    recuerda que `kubectl` en el framework debe quedar a una minor como mucho de esta.
+    Version de Kubernetes. `null` deja que AKS elija la suya por defecto. Si la
+    fijas, recuerda que `kubectl` en el framework debe quedar a una version menor
+    como mucho de esta.
   EOT
   type        = string
-  default     = ""
+  default     = null
 }
 
 variable "aks_local_account_disabled" {
@@ -100,8 +95,36 @@ variable "aks_local_account_disabled" {
   default     = false
 }
 
+# ---------------------------------------------------------------------------
+# Repositorio consumidor que se autentica
+# ---------------------------------------------------------------------------
+
+variable "github_org" {
+  description = "Organizacion de GitHub duena del repositorio consumidor."
+  type        = string
+}
+
+variable "github_repository" {
+  description = "Repositorio consumidor, solo el nombre."
+  type        = string
+}
+
+variable "deploy_environment" {
+  description = <<-EOT
+    Environment protegido de GitHub. Tiene que coincidir EXACTAMENTE con el nombre
+    del environment en GitHub: de el sale el `subject` de la segunda credencial
+    federada.
+  EOT
+  type        = string
+  default     = "production"
+}
+
+# ---------------------------------------------------------------------------
+# Transversal
+# ---------------------------------------------------------------------------
+
 variable "tags" {
-  description = "Etiquetas aplicadas a todos los recursos."
+  description = "Etiquetas aplicadas a todos los recursos. Se anaden a la marca de gestion de locals.tf."
   type        = map(string)
   default     = {}
 }

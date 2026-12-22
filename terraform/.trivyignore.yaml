@@ -1,0 +1,40 @@
+# Exclusiones de Trivy para el analisis de configuracion.
+#
+# Trivy y Checkov se solapan a proposito: Trivy ordena por severidad y ya esta
+# fijado y verificado por checksum en este framework, Checkov tiene mucha mas
+# cobertura. Compararlos es lo que distingue una decision de diseno de un hueco
+# real: sobre este mismo codigo Trivy levanta 6 hallazgos y Checkov 24, y la
+# diferencia son las opiniones de Checkov sobre funciones de SKU Premium del
+# registro, mas un falso positivo suyo en la credencial federada.
+#
+# El coste de tener dos escaneres es este fichero: los mismos motivos escritos
+# con otros identificadores. Los motivos largos estan en `.checkov.yml`, que es
+# donde viven las 24; aqui va el resumen y la referencia.
+
+misconfigurations:
+  - id: AZU-0041
+    statement: >-
+      Rangos de IP autorizados en el API server. Los runners hospedados por
+      GitHub tienen IP de salida dinamicas: restringirlo deja al despliegue sin
+      forma de entrar. Equivale a CKV_AZURE_6.
+  - id: AZU-0065
+    statement: >-
+      Cluster privado. Mismo motivo que AZU-0041, y mas fuerte: haria falta un
+      runner propio dentro de la VNet. Equivale a CKV_AZURE_115.
+  - id: AZU-0040
+    statement: >-
+      Envio de logs a Azure Monitor. Exige crear un workspace de Log Analytics,
+      que este reto no crea. Equivale a CKV_AZURE_4.
+  - id: AZU-0043
+    statement: >-
+      Network policy. Tendria razon en produccion, pero cambia la forma de red
+      del cluster y no se puede comprobar sin una subscription. Anotado como
+      pendiente en DECISIONS.md. Equivale a CKV_AZURE_7.
+  - id: AZU-0066
+    statement: >-
+      Add-on de Azure Policy. Mismo motivo que AZU-0043. Equivale a
+      CKV_AZURE_116.
+  - id: AZU-0067
+    statement: >-
+      Disk encryption set. Exige un Key Vault y una clave gestionada que este
+      reto no crea. Equivale a CKV_AZURE_117.

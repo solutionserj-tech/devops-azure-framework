@@ -92,7 +92,7 @@ templates/kubernetes/ manifiestos de referencia para el consumidor
 tests/                pruebas del motor de gates (node --test, sin dependencias)
 scripts/              validate-contracts.mjs, validate-yaml.py,
                       verify-rendered-manifests.py, check-tool-pins.py
-terraform/            ACR, AKS e identidad federada (opcional; ver su README)
+terraform/            ACR, AKS e identidad federada (opcional; raiz + 4 modulos, ver su README)
 docs/
 ```
 

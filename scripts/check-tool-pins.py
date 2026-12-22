@@ -48,6 +48,14 @@ TOOLS = [
         ('.github/actions/k8s-manifests/action.yml',
          r"YQ_VERSION=v([0-9]+\.[0-9]+\.[0-9]+)"),
     ]),
+    ('tflint', 'terraform-linters/tflint', [
+        ('.github/workflows/framework-checks.yml',
+         r"TFLINT_VERSION: '([0-9]+\.[0-9]+\.[0-9]+)'"),
+    ]),
+    ('checkov', 'bridgecrewio/checkov', [
+        ('.github/workflows/framework-checks.yml',
+         r"CHECKOV_VERSION: '([0-9]+\.[0-9]+\.[0-9]+)'"),
+    ]),
     ('kubectl', 'kubernetes/kubernetes', [
         ('.github/workflows/reusable-aks-deploy.yml',
          r"default: v([0-9]+\.[0-9]+\.[0-9]+)"),
@@ -67,6 +75,20 @@ TOOLS = [
 # `revisada_hasta` es la ultima release que se miro al decidir no mover el pin. Si
 # upstream publica una posterior la retencion deja de aplicar y vuelve a avisar,
 # porque lo que se reviso ya no es lo que hay. Pasada la fecha, lo mismo.
+# Hasta que componente de la version se compara. Por defecto se compara entera, que
+# es lo correcto para una herramienta que publica cada mes o dos. Checkov publica una
+# release cada cuatro o cinco dias -medido sobre sus diez ultimas: 41 dias-, asi que
+# compararla por parche pondria este chequeo en rojo todas las semanas, y un check
+# que esta rojo siempre deja de significar nada.
+#
+# Se compara por `major.minor`, que es cuando cambian las comprobaciones. El riesgo
+# que se acepta a cambio: el pin de parche puede quedarse atras unas semanas y
+# perderse comprobaciones nuevas. No rompe la tuberia -pip falla alto y claro si la
+# version no existe-, solo reduce cobertura, y la minor sigue vigilada.
+PRECISION = {
+    'checkov': 2,
+}
+
 HOLDS = {
     'kubectl': ('1.38.0', '2027-03-31',
                 'tiene que quedar dentro de una version menor del servidor de AKS, '
@@ -188,8 +210,12 @@ def main():
             problems += 1
             print('::warning::%s: %s' % (name, err))
             continue
+        prec = PRECISION.get(name)
         if cur == up:
             rows.append((name, cur, up, 'al dia'))
+            continue
+        if prec and as_tuple(cur)[:prec] == as_tuple(up)[:prec]:
+            rows.append((name, cur, up, 'al dia hasta la minor (se compara %d componentes)' % prec))
             continue
         if as_tuple(cur) and as_tuple(up) and as_tuple(cur) > as_tuple(up):
             rows.append((name, cur, up, 'fijada por delante de la ultima release'))
