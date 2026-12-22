@@ -2,6 +2,20 @@
 
 Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 
+## Versión publicada
+
+**`v1` → `v1.8.0`** (commit `6642e40`, 2026-12-22). `git rev-list --count v1..main` = 0.
+
+Se registra aquí porque en este repositorio **mergear a `main` no entrega nada**: los consumidores
+usan `@v1`, un alias móvil que se resuelve al arrancar el workflow, así que lo que publica es mover
+ese tag (R-005, R-010, D-024). Sin este dato, leer el historial de `main` no dice qué está vivo.
+
+El detalle de cada versión está en los propios tags —`git tag -n20 v1.8.0`— y no se duplica aquí.
+Lo que sí conviene saber de la última: `v1.8.0` **no cambia nada consumible**. Comprobado con
+`git diff v1.7.0 v1.8.0`, ningún workflow reusable y ninguna composite action cambian; lo único
+que se movió dentro de `.github/` es `framework-checks.yml`, la CI propia, que ningún consumidor
+invoca.
+
 ## Decisiones
 
 | ID | Decisión | Motivo | Fase |
@@ -72,7 +86,7 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 | R-009 | Fijar la versión de Trivy obliga a mantenerla: una versión inexistente o retirada rompe el SCA y el escaneo de imagen a la vez. | La descarga distingue el 404 y emite un `::error::` que nombra la causa en vez de un `curl 22` mudo. La revisión periódica está automatizada (D-029). |
 | R-010 | Al ser el framework el dueño de los manifiestos, un cambio en la plantilla alcanza a todos los consumidores al mover `v1`. | El render valida el YAML resultante antes de devolverlo, `framework-checks.yml` parsea las plantillas en cada push y el despliegue conserva el rollback automático. Un consumidor que necesite aislarse fija un tag exacto en lugar de `@v1`. |
 | R-011 | Un control puede quedarse sin ejecutar y el fallo no se ve hasta que alguien mira el detalle del gate. | Es exactamente lo que pasó con el SAST (D-030), y el diseño *fail-closed* hizo su trabajo: el gate falló y dijo por qué, en vez de dar por bueno un control ausente. La tabla del resumen marca `Ejecutado: NO` y el error nombra el control que falta. |
-| R-012 | El Terraform está validado en su forma, no ejecutado. `validate` no ve cuotas, nombres globales ya tomados, disponibilidad de la SKU en la región ni políticas del tenant. | Declarado sin rodeos en `terraform/README.md` y en P-005. La primera ejecución real es parte de P-007, y lo primero que conviene mirar ahí es el `plan`, no el `apply`. |
+| R-012 | El Terraform está validado en su forma, no ejecutado. Ninguno de los cinco controles —`fmt`, `validate`, TFLint, Checkov y Trivy— ve cuotas, nombres globales ya tomados, disponibilidad de la SKU en la región ni políticas del tenant. Sumar herramientas no acerca esto a estar probado: las cinco leen ficheros, y lo que falta es una subscription. | Declarado sin rodeos en `terraform/README.md` y en P-005. La primera ejecución real es parte de P-007, y lo primero que conviene mirar ahí es el `plan`, no el `apply`. |
 | R-013 | Con `required_approving_review_count: 1` y `enforce_admins: true`, un repositorio con un único administrador no puede mergear nada: GitHub no deja aprobar el propio PR y `enforce_admins` cierra la vía de escape. | Documentado en `docs/branching.md` con la modificación mínima: bajar la cuenta de aprobaciones a 0 en vez de desactivar `enforce_admins`, que conserva historia lineal, prohibición de force push y checks requeridos sobre el administrador. Los payloads traen el valor estricto, correcto para un equipo. |
 | R-014 | Subir Gitleaks de `8.21.2` a `8.30.1` no es mover un número: el subcomando `detect` ya no existe —solo `git`, `dir` y `stdin`— y además la detección cambia. En un fixture controlado de cuatro claves con forma `AKIA…`, 8.21.2 marca las cuatro y 8.30.1 solo dos. | El pin se queda en `8.21.2`, retenido con motivo y fecha (D-035). La migración necesita su propio cambio, probado: reescribir la invocación a `gitleaks git <ruta>` y comprobar qué reglas cambian, no un bump. El esquema del JSON sí es idéntico, así que el gate no se vería afectado por esa parte. |
 | R-015 | Fijar el framework a un SHA **no** congela las composite actions: dentro de los workflows reusables se referencian con `@v1` (trece referencias) y `uses:` no admite expresiones, así que no pueden heredar el ref del llamante. La documentación afirmaba lo contrario en tres sitios. | Demostrado ejecutándolo: un PR del consumidor fijado a un SHA cuya composite tenía `actions/setup-node@v7` descargó `@v4`, el de `v1`. Corregidas las tres afirmaciones, con el alcance exacto en `docs/branching.md`. Arreglarlo de verdad —que las composites hereden el ref— exige rediseñar cómo los workflows las referencian, probablemente con `actions/checkout` del framework y rutas locales `./`; queda fuera de esta tanda y es decisión del usuario. La decisión de rediseñarlo o convivir con ello queda abierta en P-011. |
@@ -90,7 +104,7 @@ de que P-007 se ejecute. P-011 es una decisión de diseño, sin prisa pero sin r
 | P-002 | Crear la App Registration, **las dos** credenciales federadas y asignar los roles mínimos. Automatizado en `terraform/`; a mano, en `docs/azure-setup.md`. | Usuario |
 | P-003 | Crear el Environment `production` con required reviewers. | Usuario |
 | P-004 | ~~Aplicar la protección de `main` en ambos repos.~~ **Resuelto**: aplicada por API en los dos repositorios con los contextos verificados de D-034 y `required_approving_review_count` en `0` por el bloqueo de R-013. `enforce_admins` activo, así que ya no se puede empujar directo a `main` en ninguno de los dos. Subir ese campo a `1` cuando haya más de un mantenedor. | Framework |
-| P-005 | ~~Terraform opcional (+5 pts) para ACR/AKS/identidad.~~ **Resuelto** en `terraform/`: `fmt` y `validate` pasan contra `azurerm 5.16.0` y `azuread 3.10.0`, y se ejecutan en CI. **No se ha ejecutado `plan` ni `apply` contra una subscription real** (P-007). | Framework |
+| P-005 | ~~Terraform opcional (+5 pts) para ACR/AKS/identidad.~~ **Resuelto** en `terraform/`: una raíz que compone y cuatro módulos (D-039), con cinco controles bloqueantes en CI —`fmt`, `validate`, TFLint, Checkov y Trivy `config`— contra `azurerm 5.16.0` y `azuread 3.10.0` (D-040). Publicado en `v1.8.0`. **No se ha ejecutado `plan` ni `apply` contra una subscription real** (P-007, R-012). | Framework |
 | P-006 | ~~Ejecutar el PR de demostración del bloqueo y guardar el enlace a ambos runs.~~ **Resuelto**: [PR #1](https://github.com/solutionserj-tech/mibanco-challenge-api/pull/1), cuatro runs enlazados en `docs/demostracion-bloqueo.md` del consumidor. Resultaron cuatro y no dos: borrar el fichero en un commit posterior deja el PR en rojo igual, porque el escaneo lee el rango `base..head` y el secreto sigue en el historial. | Framework |
 | P-007 | Validar el despliegue, la aprobación y el rollback contra el AKS real. Incluye el primer `terraform plan` de verdad, que es donde salen cuotas, nombres ya tomados y políticas del tenant (R-012). | Usuario |
 | P-008 | ~~Automatizar la revisión de los pines de herramientas.~~ **Resuelto** en D-029: `.github/dependabot.yml` + `tool-pins-check.yml` + `scripts/check-tool-pins.py`. | Framework |

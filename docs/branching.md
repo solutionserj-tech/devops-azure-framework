@@ -30,6 +30,9 @@ Commits en formato Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `ci
 - Tag móvil `v1` que se reapunta al último `v1.x.y` estable. Los consumidores usan `@v1`.
 - Cambios incompatibles de contrato (quitar un input, cambiar su semántica) ⇒ `v2`, nunca un `v1.x`.
 
+> **Qué está publicado ahora** se registra en [`DECISIONS.md`](../DECISIONS.md#versión-publicada), no
+> aquí: leer el historial de `main` no lo dice, porque mergear no entrega nada hasta que se mueve `v1`.
+
 ### Qué fija realmente un SHA, y qué no
 
 Fijar `@<sha>` en lugar de `@v1` fija **los workflows reusables, no las composite actions**. Dentro de
