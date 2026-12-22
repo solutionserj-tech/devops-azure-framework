@@ -110,7 +110,7 @@ runs:
           exit 0
         fi
         echo "yq no encontrado; instalando binario fijado."
-        YQ_VERSION=v4.44.6
+        YQ_VERSION=v4.55.1
         curl -fsSL -o /tmp/yq \
           "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
         chmod +x /tmp/yq

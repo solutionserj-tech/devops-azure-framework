@@ -9,7 +9,13 @@ paso con Trivy 0.58.1, que no existia y devolvia 404 en la descarga.
 No actualiza nada por su cuenta. Solo informa, para que la decision de subir una
 version de un escaner de seguridad siga siendo de una persona.
 
-Salida: 0 si todo esta al dia, 1 si hay algo desfasado o no se pudo comprobar.
+Una version puede estar retenida a proposito (HOLDS): entonces no cuenta como
+problema, pero solo mientras upstream no publique algo posterior a lo que se reviso
+y no venza la fecha. Asi una decision razonada no deja el chequeo en rojo para
+siempre, y tampoco se olvida.
+
+Salida: 0 si todo esta al dia o retenido con motivo vigente, 1 si hay algo
+desfasado, con la retencion caducada, o que no se pudo comprobar.
 Con --format=markdown escribe una tabla apta para el resumen del job.
 """
 import argparse
@@ -23,32 +29,70 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# name, repositorio upstream, archivo donde esta el pin, patron con un grupo.
+# name, repositorio upstream, y TODOS los sitios donde vive el pin con su patron.
+# Varios ficheros a proposito: el mismo numero esta repetido en mas de un sitio, y
+# subirlo en uno y olvidar el otro deja el framework usando dos versiones distintas
+# de la misma herramienta sin que nada chille. Si discrepan, este chequeo falla.
 TOOLS = [
-    ('trivy', 'aquasecurity/trivy',
-     '.github/actions/setup-trivy/action.yml',
-     r"default: '([0-9]+\.[0-9]+\.[0-9]+)'"),
-    ('gitleaks', 'gitleaks/gitleaks',
-     '.github/workflows/reusable-secrets.yml',
-     r"default: '?v?([0-9]+\.[0-9]+\.[0-9]+)'?"),
-    ('yq', 'mikefarah/yq',
-     '.github/actions/security-gate/action.yml',
-     r"YQ_VERSION=v([0-9]+\.[0-9]+\.[0-9]+)"),
-    ('kubectl', 'kubernetes/kubernetes',
-     '.github/workflows/reusable-aks-deploy.yml',
-     r"default: v([0-9]+\.[0-9]+\.[0-9]+)"),
+    ('trivy', 'aquasecurity/trivy', [
+        ('.github/actions/setup-trivy/action.yml',
+         r"default: '([0-9]+\.[0-9]+\.[0-9]+)'"),
+    ]),
+    ('gitleaks', 'gitleaks/gitleaks', [
+        ('.github/workflows/reusable-secrets.yml',
+         r"default: '?v?([0-9]+\.[0-9]+\.[0-9]+)'?"),
+    ]),
+    ('yq', 'mikefarah/yq', [
+        ('.github/actions/security-gate/action.yml',
+         r"YQ_VERSION=v([0-9]+\.[0-9]+\.[0-9]+)"),
+        ('.github/actions/k8s-manifests/action.yml',
+         r"YQ_VERSION=v([0-9]+\.[0-9]+\.[0-9]+)"),
+    ]),
+    ('kubectl', 'kubernetes/kubernetes', [
+        ('.github/workflows/reusable-aks-deploy.yml',
+         r"default: v([0-9]+\.[0-9]+\.[0-9]+)"),
+        ('.github/workflows/reusable-aks-rollback.yml',
+         r"default: v([0-9]+\.[0-9]+\.[0-9]+)"),
+        ('.github/actions/kubectl-setup/action.yml',
+         r"default: v([0-9]+\.[0-9]+\.[0-9]+)"),
+    ]),
 ]
 
+# Pines retenidos a proposito, con el mismo diseno que las excepciones de seguridad:
+# motivo explicito y fecha de caducidad, para que una decision temporal no se vuelva
+# permanente por inercia.
+#
+#   herramienta: (revisada_hasta, revisar_antes_de, motivo)
+#
+# `revisada_hasta` es la ultima release que se miro al decidir no mover el pin. Si
+# upstream publica una posterior la retencion deja de aplicar y vuelve a avisar,
+# porque lo que se reviso ya no es lo que hay. Pasada la fecha, lo mismo.
+HOLDS = {
+    'kubectl': ('1.38.0', '2027-03-31',
+                'tiene que quedar dentro de una version menor del servidor de AKS, '
+                'que todavia no se conoce (P-007)'),
+    'gitleaks': ('8.30.1', '2027-03-31',
+                 'subirlo no es mover el pin: `detect` ya no existe en 8.30.1 y la '
+                 'deteccion de claves de AWS cambia (R-014)'),
+}
 
-def pinned(path, pattern):
-    full = os.path.join(ROOT, path)
-    if not os.path.exists(full):
-        return None, 'no existe %s' % path
-    with open(full, encoding='utf-8') as fh:
-        m = re.search(pattern, fh.read())
-    if not m:
-        return None, 'no se encontro el pin en %s' % path
-    return m.group(1), None
+
+def pinned(places):
+    """Version fijada, o error si falta en algun sitio o los sitios no coinciden."""
+    found = {}
+    for path, pattern in places:
+        full = os.path.join(ROOT, path)
+        if not os.path.exists(full):
+            return None, 'no existe %s' % path
+        with open(full, encoding='utf-8') as fh:
+            m = re.search(pattern, fh.read())
+        if not m:
+            return None, 'no se encontro el pin en %s' % path
+        found.setdefault(m.group(1), []).append(path)
+    if len(found) > 1:
+        detalle = '; '.join('%s en %s' % (v, ', '.join(p)) for v, p in sorted(found.items()))
+        return None, 'el pin no coincide entre ficheros: %s' % detalle
+    return next(iter(found)), None
 
 
 # Codigos que merecen reintento: 429 y los 5xx son transitorios, y un 403 puede
@@ -127,10 +171,12 @@ def main():
     ap.add_argument('--format', choices=('text', 'markdown'), default='text')
     args = ap.parse_args()
 
+    hoy = time.strftime('%Y-%m-%d')
     rows = []
     problems = 0
-    for name, repo, path, pattern in TOOLS:
-        cur, err = pinned(path, pattern)
+    retenidas = []
+    for name, repo, places in TOOLS:
+        cur, err = pinned(places)
         if err:
             rows.append((name, '?', '?', 'no comprobable: ' + err))
             problems += 1
@@ -144,14 +190,35 @@ def main():
             continue
         if cur == up:
             rows.append((name, cur, up, 'al dia'))
-        elif as_tuple(cur) and as_tuple(up) and as_tuple(cur) > as_tuple(up):
+            continue
+        if as_tuple(cur) and as_tuple(up) and as_tuple(cur) > as_tuple(up):
             rows.append((name, cur, up, 'fijada por delante de la ultima release'))
             problems += 1
             print('::warning::%s fijado en %s, por delante de la ultima release %s' % (name, cur, up))
-        else:
-            rows.append((name, cur, up, 'desfasada'))
-            problems += 1
-            print('::warning::%s fijado en %s; ultima release %s' % (name, cur, up))
+            continue
+
+        hold = HOLDS.get(name)
+        if hold:
+            revisada, caduca, motivo = hold
+            if revisada != up:
+                # Se reviso contra otra release: lo retenido ya no es lo que hay.
+                rows.append((name, cur, up, 'retencion caducada: se reviso contra %s' % revisada))
+                problems += 1
+                print('::warning::%s: la retencion se decidio mirando %s y upstream ya va por %s; '
+                      'hay que volver a mirarlo' % (name, revisada, up))
+                continue
+            if hoy > caduca:
+                rows.append((name, cur, up, 'retencion vencida el %s' % caduca))
+                problems += 1
+                print('::warning::%s: la retencion vencio el %s y no se ha vuelto a revisar' % (name, caduca))
+                continue
+            rows.append((name, cur, up, 'retenida a proposito hasta %s' % caduca))
+            retenidas.append((name, motivo, caduca))
+            continue
+
+        rows.append((name, cur, up, 'desfasada'))
+        problems += 1
+        print('::warning::%s fijado en %s; ultima release %s' % (name, cur, up))
 
     width = max(len(r[0]) for r in rows)
     if args.format == 'markdown':
@@ -167,13 +234,22 @@ def main():
             print('  %-*s  fijada=%-10s ultima=%-10s %s' % (width, name, cur, up, state))
         print('')
 
+    if retenidas:
+        print('Retenidas a proposito (no cuentan como problema):')
+        for name, motivo, caduca in retenidas:
+            print('  - %s: %s. Revisar antes del %s.' % (name, motivo, caduca))
+        print('')
+
     if problems:
         print('Herramientas que requieren atencion: %d' % problems)
         print('Subir la version de un escaner es una decision humana: revisa el')
         print('changelog antes de mover el pin, y recuerda que mover `v1` alcanza')
         print('a todos los consumidores a la vez.')
         return 1
-    print('Todas las versiones fijadas coinciden con la ultima release.')
+    if retenidas:
+        print('Sin nada pendiente: el resto coincide con la ultima release.')
+    else:
+        print('Todas las versiones fijadas coinciden con la ultima release.')
     return 0
 
 
