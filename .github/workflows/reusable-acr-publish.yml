@@ -82,7 +82,7 @@ jobs:
       image-ref: ${{ steps.push.outputs.image-ref }}
     steps:
       - name: Descargar imagen construida
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.image-artifact }}
           path: image
