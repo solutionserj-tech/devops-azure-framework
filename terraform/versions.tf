@@ -1,3 +1,7 @@
+# Versiones y estado. La raiz es la unica que fija versiones exactas: los modulos
+# solo declaran el minimo que necesitan, para poder reutilizarse desde otra raiz
+# que use otra version del proveedor.
+
 terraform {
   required_version = ">= 1.9"
 
@@ -18,6 +22,9 @@ terraform {
   # rellenar; el contenedor y la cuenta de almacenamiento se crean aparte, porque
   # el backend no puede crear aquello donde guarda su propio estado.
   #
+  # El estado contiene ids y nombres de recursos: va cifrado y con acceso
+  # restringido, nunca en Git.
+  #
   # backend "azurerm" {
   #   resource_group_name  = "<grupo-del-estado>"
   #   storage_account_name = "<cuenta-del-estado>"
@@ -25,13 +32,4 @@ terraform {
   #   key                  = "devops-azure-framework.tfstate"
   #   use_oidc             = true
   # }
-}
-
-provider "azurerm" {
-  subscription_id = var.subscription_id
-  features {}
-}
-
-provider "azuread" {
-  tenant_id = var.tenant_id
 }

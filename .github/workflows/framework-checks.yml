@@ -185,12 +185,21 @@ jobs:
             echo "- se comprueba que \`extra-env\` llega intacto, comentarios incluidos"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Un solo job y no uno por herramienta: anadir jobs crea contextos de check
+  # nuevos, y la proteccion de main exige los tres que ya hay por nombre exacto.
+  # Ademas es una sola responsabilidad -que el Terraform este bien- aunque la
+  # comprueben cuatro herramientas.
   terraform:
     name: Terraform
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      # Fijados por numero de version, igual que Trivy o yq. scripts/check-tool-pins.py
+      # vigila que no se queden atras: Dependabot no mira dentro de cadenas de texto.
+      TFLINT_VERSION: '0.66.0'
+      CHECKOV_VERSION: '3.4.15'
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -235,6 +244,69 @@ jobs:
           fi
           echo "El lock esta completo."
 
+      # Desde la release oficial y con el checksum verificado antes de descomprimir,
+      # por el mismo motivo que Trivy: un `curl | sh` dentro de un framework cuyo
+      # proposito es controlar la cadena de suministro no se sostiene.
+      - name: Instalar TFLint
+        shell: bash
+        run: |
+          set -euo pipefail
+          workdir="$(mktemp -d)"
+          base="https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}"
+          archive="tflint_linux_amd64.zip"
+
+          if ! curl -fsSL --retry 3 -o "${workdir}/${archive}" "${base}/${archive}"; then
+            echo "::error::No se pudo descargar ${archive}. Comprueba que la release v${TFLINT_VERSION} existe en https://github.com/terraform-linters/tflint/releases"
+            rm -rf "$workdir"
+            exit 1
+          fi
+          curl -fsSL --retry 3 -o "${workdir}/checksums.txt" "${base}/checksums.txt"
+          ( cd "$workdir" && grep " ${archive}\$" checksums.txt | sha256sum -c - )
+
+          unzip -oq "${workdir}/${archive}" -d "$workdir"
+          sudo install -m 0755 "${workdir}/tflint" /usr/local/bin/tflint
+          rm -rf "$workdir"
+          tflint --version
+
+      # Convenciones de codigo: snake_case, `type` y `description` en toda
+      # variable, outputs documentados, declaraciones sin usar, sintaxis obsoleta.
+      #
+      # `--recursive` es obligatorio: sin el, los modulos -que es donde estan los
+      # recursos- no se analizan. Y como `--recursive` entra en cada directorio y
+      # busca alli su propia configuracion, la de la raiz hay que pasarla por
+      # TFLINT_CONFIG_FILE con ruta absoluta o los modulos se lintan con las reglas
+      # por defecto, que son menos.
+      - name: TFLint
+        shell: bash
+        working-directory: terraform
+        env:
+          TFLINT_CONFIG_FILE: ${{ github.workspace }}/terraform/.tflint.hcl
+        run: tflint --recursive --format=compact
+
+      - name: Instalar Checkov
+        shell: bash
+        run: |
+          set -euo pipefail
+          pip install --quiet "checkov==${CHECKOV_VERSION}"
+          checkov --version
+
+      # Las 24 exclusiones y su motivo estan en terraform/.checkov.yml. Lo que no
+      # figure alli bloquea, comprobaciones nuevas incluidas.
+      - name: Checkov
+        shell: bash
+        working-directory: terraform
+        run: checkov --config-file .checkov.yml
+
+      - name: Instalar Trivy
+        uses: ./.github/actions/setup-trivy
+
+      # Segunda opinion sobre el mismo codigo. Se queda con `--exit-code 1` a
+      # proposito: aqui no hay imagen que publicar ni gate que aplicar politica,
+      # asi que el escaner bloquea por si mismo.
+      - name: Trivy config
+        shell: bash
+        run: trivy config --exit-code 1 --ignorefile terraform/.trivyignore.yaml terraform
+
       - name: Resumen
         if: always()
         shell: bash
@@ -245,6 +317,9 @@ jobs:
             echo ""
             echo "- \`fmt -check\` y \`validate\` contra el esquema real de los proveedores"
             echo "- se comprueba que \`.terraform.lock.hcl\` no cambia al inicializar"
+            echo "- TFLint \`${TFLINT_VERSION}\` recursivo: convenciones de nombres, variables tipadas y documentadas, declaraciones sin usar"
+            echo "- Checkov \`${CHECKOV_VERSION}\`: 24 exclusiones justificadas en \`terraform/.checkov.yml\`, el resto bloquea"
+            echo "- Trivy \`config\`: segunda opinion, 6 exclusiones en \`terraform/.trivyignore.yaml\`"
             echo ""
             echo "No se ejecuta \`plan\`: exige credenciales de Azure que este repositorio no tiene (P-007)."
           } >> "$GITHUB_STEP_SUMMARY"

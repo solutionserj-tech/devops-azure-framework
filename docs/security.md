@@ -142,10 +142,12 @@ Tras `remove`: `### Security gate — PASS` y código de salida 0.
 | --- | --- | --- |
 | Trivy | `0.77.0` | Checksum SHA-256 de la release oficial antes de descomprimir. |
 | Gitleaks | `v8.21.2` | Imagen de contenedor fijada por tag de versión. **Retenida**, ver abajo. |
-| CodeQL | `github/codeql-action@v3` | Acción oficial de GitHub. |
+| CodeQL | `github/codeql-action@v4` | Acción oficial de GitHub. |
 | `yq` | `v4.55.1` | Solo si no viene preinstalado en el runner. |
 | kubectl | `v1.31.3` | **Retenida**, ver abajo. |
-| Acciones oficiales | `@v4` (`checkout`, `setup-node`, `upload-artifact`, `download-artifact`) | Tag mayor. |
+| TFLint | `0.66.0` | Checksum SHA-256 de la release oficial antes de descomprimir. Solo en la CI propia. |
+| Checkov | `3.4.15` | `pip install checkov==<versión>`. Solo en la CI propia. |
+| Acciones oficiales | `checkout@v7`, `setup-node@v7`, `upload-artifact@v7`, `download-artifact@v8` | Tag mayor. No comparten número: cada una va por el suyo. |
 
 Dependabot no ve estos números: no están en un `uses:`, sino dentro de cadenas de texto. Por eso
 `tool-pins-check.yml` los compara cada lunes con la última release, con `scripts/check-tool-pins.py`.
@@ -154,6 +156,13 @@ Dependabot no ve estos números: no están en un `uses:`, sino dentro de cadenas
 > `.github/actions/<nombre>/action.yml`, fuera de `.github/workflows/`, y hace falta una entrada por
 > directorio. `dependabot.yml` las lleva todas, y `validate-contracts.mjs` falla si se añade una
 > composite con una action de terceros y se olvida su entrada (D-036).
+
+> **Checkov se vigila por `minor`, no por parche.** Publica una release cada cuatro o cinco días
+> —medido sobre sus diez últimas: 41 días—, así que compararla por parche pondría el aviso semanal
+> en rojo de forma permanente, y un check que está siempre rojo deja de significar nada. Lo que se
+> acepta a cambio es que el pin de parche se quede atrás unas semanas y se pierdan comprobaciones
+> nuevas; no rompe nada, porque `pip` falla alto y claro si la versión no existe. La `minor` sí se
+> vigila, que es cuando cambian las comprobaciones (`PRECISION` en `scripts/check-tool-pins.py`).
 
 ### Pines retenidos a propósito
 

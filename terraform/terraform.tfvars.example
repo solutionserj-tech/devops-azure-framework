@@ -1,24 +1,32 @@
 # Copia a terraform.tfvars y rellena. terraform.tfvars esta en .gitignore:
 # no contiene secretos, pero si la topologia del tenant.
 
+# ---- Donde se crea todo ----
 subscription_id = "<tu-subscription-id>"
 tenant_id       = "<tu-tenant-id>"
 
 resource_group_name = "<tu-resource-group>"
 location            = "<tu-region>" # p.ej. brazilsouth
 
-acr_name         = "<tu-acr>" # solo minusculas y digitos, sin guiones
+# ---- Registro de contenedores ----
+acr_name = "<tu-acr>" # solo minusculas y digitos, sin guiones
+
+# ---- Cluster de Kubernetes ----
 aks_cluster_name = "<tu-cluster>"
 aks_namespace    = "<tu-namespace>"
 
+# ---- Repositorio consumidor ----
 github_org        = "solutionserj-tech"
 github_repository = "mibanco-challenge-api"
 
-# deploy_environment = "production"
-# aks_node_count     = 2
-# aks_vm_size        = "Standard_B2s"
+# ---- Opcionales, con el valor por defecto a la vista ----
+# acr_sku                    = "Basic"
+# deploy_environment         = "production"
+# aks_node_count             = 2
+# aks_vm_size                = "Standard_B2s"
+# aks_kubernetes_version     = null  # null = la que elija AKS
+# aks_local_account_disabled = false # ponlo a true cuando entres sin credenciales locales
 
 # tags = {
 #   proyecto = "<tu-proyecto>"
-#   gestion  = "terraform"
 # }

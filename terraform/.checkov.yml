@@ -1,0 +1,102 @@
+# Politica de Checkov para este directorio.
+#
+# Mismo diseno que las excepciones del motor de gates: nada se silencia sin un
+# motivo escrito al lado. Lo que NO esta en esta lista bloquea, y eso incluye
+# cualquier comprobacion nueva que Checkov anada al actualizarse.
+#
+# Las exclusiones viven aqui y no como comentarios `#checkov:skip=` dentro de los
+# recursos por una razon concreta: siete de las ocho del registro comparten el
+# mismo motivo, y repetirlo ocho veces es justo lo que se intenta evitar. El coste
+# de esta decision es que son de ambito directorio: si algun dia se anade un
+# segundo registro o un segundo cluster, heredaran las exclusiones sin avisar. Al
+# haber uno de cada, se asume.
+#
+# Contexto que ningun escaner puede ver: esto no crea un cluster de produccion,
+# crea el minimo para que la tuberia funcione de punta a punta. Endurecerlo a
+# nivel produccion esta anotado como pendiente en DECISIONS.md, no olvidado.
+
+directory:
+  - .
+
+framework:
+  - terraform
+
+compact: true
+quiet: true
+
+skip-check:
+  # --- Registro de contenedores -------------------------------------------
+  # El registro es Basic a proposito: guarda una imagen de demostracion. Varias
+  # de estas funciones solo existen en Premium y el resto no aporta nada a ese
+  # caso. `acr_sku` es una variable: quien lo quiera en produccion sube la SKU y
+  # retira la exclusion que corresponda.
+  - CKV_AZURE_139 # deshabilitar la red publica: exige private endpoint, solo en Premium
+  - CKV_AZURE_164 # imagenes firmadas (content trust): solo en Premium
+  - CKV_AZURE_165 # geo-replicacion: solo en Premium, y aqui hay una sola region
+  - CKV_AZURE_167 # politica de retencion de manifiestos sin etiqueta: solo en Premium
+  - CKV_AZURE_237 # endpoints de datos dedicados: solo en Premium
+
+  # Estas dos piden que el escaneo de vulnerabilidades lo haga el registro. En
+  # este framework ya lo hace la tuberia, y ademas antes: `reusable-sca.yml`
+  # analiza la imagen con Trivy y el gate bloquea el push si hay CRITICAL o HIGH,
+  # asi que una imagen vulnerable no llega al registro para que este la escanee.
+  - CKV_AZURE_163 # escaneo de imagenes en el registro
+  - CKV_AZURE_166 # cuarentena de imagenes sin verificar
+
+  # Azure habilita la redundancia de zona por defecto en las regiones que la
+  # soportan. Declararla aqui obligaria a fijar la region a una de ellas, y la
+  # region es una decision del operador, no de este codigo.
+  - CKV_AZURE_233 # redundancia de zona del registro
+
+  # --- Identidad federada --------------------------------------------------
+  # Falso positivo demostrado, no una excepcion de criterio. La comprobacion lee
+  # el `subject` literal del HCL; aqui se construye en un `locals` y se aplica con
+  # `for_each`, asi que lo que Checkov lee es `${each.value.subject}`, una cadena
+  # sin dos puntos, y falla por formato. Evaluados a mano contra la logica de la
+  # propia comprobacion, los dos subjects que genera el modulo pasan.
+  #
+  # Y algo que conviene saber antes de confiar en ella: su regex de repositorio es
+  # `(\$\{)?[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*(\})?/[^/]+`, de modo que
+  # `repo:org/*:ref:refs/heads/main` -un comodin sobre todos los repositorios de
+  # la organizacion- la PASA. No detecta el caso peligroso que dice prevenir, asi
+  # que el control real son los dos subjects explicitos del modulo y la salida
+  # `federated_subjects`, no esta comprobacion.
+  - CKV_AZURE_249 # politica de confianza OIDC de GitHub Actions
+
+  # --- Cluster de Kubernetes -----------------------------------------------
+  # Incompatibles con el diseno, no pendientes. El pipeline corre en runners
+  # hospedados por GitHub, cuyas IP de salida son dinamicas: restringir el API
+  # server por rango de IP o hacerlo privado deja al despliegue sin forma de
+  # entrar, salvo metiendo un runner propio dentro de la VNet.
+  - CKV_AZURE_6   # rangos de IP autorizados en el API server
+  - CKV_AZURE_115 # cluster privado
+
+  # El pipeline no usa las credenciales locales de admin: entra por OIDC y Azure
+  # RBAC. Desactivarlas es correcto y esta bajo la variable
+  # `aks_local_account_disabled`, que el escaner no puede evaluar. El valor por
+  # defecto es `false` para no dejar fuera al operador si la integracion con
+  # Entra ID no esta rematada; el motivo esta en la descripcion de la variable.
+  - CKV_AZURE_141 # cuenta de administrador local del cluster
+
+  # Exigen recursos o SKU adicionales que este reto no crea.
+  - CKV_AZURE_4   # envio de logs a Azure Monitor: exige un workspace de Log Analytics
+  - CKV_AZURE_117 # disk encryption set: exige un Key Vault y una clave gestionada
+  - CKV_AZURE_170 # SKU de pago para el SLA del plano de control
+  - CKV_AZURE_172 # autorrotacion del Secrets Store CSI Driver: exige el add-on y un Key Vault
+
+  # Cambian la forma del cluster y no se pueden comprobar sin una subscription.
+  # Son las que mas razon tendrian en produccion y por eso estan anotadas como
+  # pendiente: subirlas a ciegas, sin un `plan` ni un `apply` detras, seria
+  # declarar un endurecimiento que nadie ha visto funcionar.
+  - CKV_AZURE_7   # network policy
+  - CKV2_AZURE_29 # Azure CNI
+  - CKV_AZURE_116 # add-on de Azure Policy
+  - CKV_AZURE_232 # solo pods criticos del sistema en el pool del sistema
+  - CKV_AZURE_226 # discos de SO efimeros
+  - CKV_AZURE_227 # cifrado de discos temporales y cache en el host
+  - CKV_AZURE_168 # minimo de 50 pods por nodo
+
+  # El canal de actualizacion automatica choca con P-007: el pin de `kubectl` del
+  # framework tiene que quedar dentro de una version menor del servidor, y un
+  # cluster que se actualiza solo se aleja de ese pin sin que nadie lo mire.
+  - CKV_AZURE_171 # canal de actualizacion del cluster

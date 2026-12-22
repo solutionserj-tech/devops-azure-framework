@@ -22,19 +22,81 @@ Al terminar, `terraform output -raw gh_cli_commands` imprime los comandos de `gh
 repositorio consumidor configurado. **Léelos antes de ejecutarlos**: escriben variables y
 secretos en un repositorio.
 
+## Cómo está organizado
+
+La raíz no declara infraestructura: compone módulos y les pasa lo que cada uno necesita.
+Leer [`main.tf`](main.tf) de arriba abajo debería bastar para entender el conjunto sin abrir
+ningún módulo.
+
+```
+terraform/
+├── versions.tf      versión de Terraform, de los proveedores y el backend
+├── providers.tf     configuración de los proveedores (solo aquí)
+├── variables.tf     entradas, agrupadas por responsabilidad
+├── locals.tf        expresiones reutilizadas en la raíz
+├── main.tf          grupo de recursos + composición de los cuatro módulos
+├── moved.tf         migración de estado desde la versión plana anterior
+├── outputs.tf       lo que hace falta para configurar el repositorio consumidor
+└── modules/
+    ├── container_registry/    el registro, y que no admita credenciales eternas
+    ├── kubernetes_cluster/    el clúster, con Azure RBAC activado
+    ├── github_oidc_identity/  la app de Entra ID y sus dos credenciales federadas
+    └── access_control/        quién puede hacer qué: todas las asignaciones de rol
+```
+
+Cada módulo tiene siempre los mismos cuatro ficheros — `main.tf`, `variables.tf`,
+`outputs.tf`, `versions.tf` — y ninguno llama a otro.
+
+### Por qué los permisos están en su propio módulo
+
+`access_control` es el único que necesita conocer a los otros tres: el id del registro, el del
+clúster, el del service principal y el de la identidad del kubelet. Hay dos formas de resolverlo
+y solo una se sostiene.
+
+Repartir las asignaciones de rol entre el módulo del registro y el del clúster obligaría a cada
+uno a recibir identidades que no son asunto suyo, y a leer dos ficheros para responder a la única
+pregunta que de verdad hay que poder auditar: si el pipeline puede borrar algo. Componerlas desde
+la raíz las deja en un sitio, en una tabla, con el motivo de cada rol al lado.
+
+Que un módulo llame a otro es la tercera opción, y es la que no se toma: un módulo con
+dependencias dentro deja de poder sustituirse por otro.
+
+### Si ya habías aplicado la versión plana
+
+Meter un recurso en un módulo le cambia la dirección en el estado, y Terraform lo lee como
+«destruye el de antes y crea uno nuevo». Para un ACR y un clúster de AKS eso no es una molestia.
+
+[`moved.tf`](moved.tf) tiene los nueve bloques que le dicen que es el mismo recurso en otro sitio,
+así que la actualización se hace con un `plan` que no propone ningún cambio. El grupo de recursos no
+aparece porque no se ha movido. Se pueden retirar cuando nadie quede en un estado anterior.
+
+### Qué fija versiones y qué no
+
+| Dónde | Qué declara | Por qué |
+| --- | --- | --- |
+| `versions.tf` de la raíz | `~> 5.0`, `~> 3.0` | La raíz es quien decide con qué versión se ejecuta. |
+| `versions.tf` de cada módulo | `>= 5.0`, `>= 3.0` | Un módulo declara el mínimo que necesita. Si fijara una versión exacta, no podría usarse desde otra raíz. |
+| `.terraform.lock.hcl` | Los hashes | Es la única fuente de la versión exacta, y **sí se versiona**. |
+
+Los módulos tampoco definen bloques `provider`: uno que lo hace deja de poder usarse con
+`for_each` o `count` y obliga a cualquier raíz que lo consuma a heredar esa configuración.
+
 ## Qué crea
 
-| Recurso | Por qué |
-| --- | --- |
-| Grupo de recursos | Contenedor de todo lo demás. |
-| Container Registry | Destino de la imagen. `admin_enabled = false`: el usuario administrador del ACR es exactamente la credencial eterna que el reto pide evitar. |
-| Cluster de AKS | Identidad asignada por el sistema y Azure RBAC activado. |
-| `AcrPull` para el kubelet | Equivale a `az aks update --attach-acr`. Los nodos descargan la imagen con su propia identidad, sin `imagePullSecrets`. |
-| App registration + service principal | La identidad de GitHub Actions. Sin client secret: no existe ninguno. |
-| **Dos** credenciales federadas | Una por cada contexto que se autentica. Ver abajo. |
-| `AcrPush` sobre el ACR | Publicar. No `Contributor`: el pipeline no necesita borrar el registro. |
-| `Cluster User Role` sobre el AKS | Obtener kubeconfig de usuario. **No** es el rol de administrador. |
-| `RBAC Writer` acotado al namespace | Escribir, pero solo en un namespace, no en todo el clúster. |
+| Recurso | Módulo | Por qué |
+| --- | --- | --- |
+| Grupo de recursos | *(raíz)* | Ámbito de todo lo demás. Un solo recurso sin lógica; envolverlo sería ceremonia. |
+| Container Registry | `container_registry` | Destino de la imagen. `admin_enabled = false`: el usuario administrador del ACR es exactamente la credencial eterna que el reto pide evitar. |
+| Clúster de AKS | `kubernetes_cluster` | Identidad asignada por el sistema y Azure RBAC activado. |
+| App registration + service principal | `github_oidc_identity` | La identidad de GitHub Actions. Sin client secret: no existe ninguno. |
+| **Dos** credenciales federadas | `github_oidc_identity` | Una por cada contexto que se autentica. Ver abajo. |
+| `AcrPush` sobre el ACR | `access_control` | Publicar. No `Contributor`: el pipeline no necesita borrar el registro. |
+| `Cluster User Role` sobre el AKS | `access_control` | Obtener kubeconfig de usuario. **No** es el rol de administrador. |
+| `RBAC Writer` acotado al namespace | `access_control` | Escribir, pero solo en un namespace, no en todo el clúster. |
+| `AcrPull` para el kubelet | `access_control` | Equivale a `az aks update --attach-acr`. Los nodos descargan la imagen con su propia identidad, sin `imagePullSecrets`. |
+
+`terraform output granted_roles` imprime los cuatro permisos con su ámbito, para revisar el
+mínimo privilegio sin abrir el portal.
 
 ### Las dos credenciales federadas no son redundancia
 
@@ -47,10 +109,80 @@ repo:<org>/<repo>:ref:refs/heads/main
 repo:<org>/<repo>:environment:<entorno>
 ```
 
+Cuando eso falle, `terraform output federated_subjects` imprime los dos subjects registrados
+para compararlos con el `sub` del token que emite GitHub. Es el dato que resuelve un
+`AADSTS700213` en un minuto en vez de en una tarde.
+
+## Calidad del código
+
+Cuatro herramientas, todas bloqueantes, todas en el job `Terraform` de
+[`framework-checks.yml`](../.github/workflows/framework-checks.yml).
+
+| Herramienta | Qué comprueba | Configuración |
+| --- | --- | --- |
+| `terraform fmt -check` | Formato canónico, recursivo. | — |
+| `terraform validate` | La forma de la configuración contra el esquema real de los proveedores. | — |
+| TFLint | Convenciones: `snake_case`, `type` y `description` en toda variable, outputs documentados, declaraciones sin usar, sintaxis obsoleta. | [`.tflint.hcl`](.tflint.hcl) |
+| Checkov | Seguridad de la configuración, 24 exclusiones justificadas una a una. | [`.checkov.yml`](.checkov.yml) |
+| Trivy `config` | Segunda opinión, ordenada por severidad. | [`.trivyignore.yaml`](.trivyignore.yaml) |
+
+Para reproducirlo en local, mismas versiones que CI:
+
+```bash
+tflint --recursive --format=compact          # con TFLINT_CONFIG_FILE apuntando a .tflint.hcl
+checkov --config-file .checkov.yml
+trivy config --exit-code 1 --ignorefile .trivyignore.yaml .
+```
+
+> **TFLint necesita `--recursive`.** Sin él solo analiza la raíz y los módulos —que es donde
+> están los recursos— se quedan sin revisar. Y como `--recursive` entra en cada directorio a
+> buscar allí su propia configuración, la de la raíz hay que pasarla por `TFLINT_CONFIG_FILE`
+> con ruta absoluta, o los módulos se lintan con las reglas por defecto, que son menos.
+
+### Por qué dos escáneres de seguridad y no uno
+
+Sobre este mismo código Trivy levanta 6 hallazgos y Checkov 24. La diferencia no es que uno sea
+mejor: son las opiniones de Checkov sobre funciones del registro que solo existen en SKU Premium,
+más un falso positivo suyo. Compararlos es lo que distingue una decisión de diseño de un hueco
+real. El coste es mantener dos listas de exclusiones con los mismos motivos y distintos
+identificadores, y se asume a cambio de esa señal.
+
+### Las exclusiones son decisiones, no silencio
+
+Nada se excluye sin un motivo escrito al lado, y lo que no figura en la lista bloquea —
+comprobaciones nuevas incluidas. Se agrupan en cuatro familias:
+
+1. **Incompatibles con el diseño.** Rangos de IP autorizados y clúster privado dejarían al
+   despliegue sin forma de entrar: los runners hospedados por GitHub tienen IP de salida
+   dinámicas.
+2. **Exigen una SKU o recursos que este reto no crea.** Private link y geo-replicación del
+   registro, Log Analytics, disk encryption set, SLA de pago del plano de control.
+3. **Ya cubiertas antes, y mejor.** Las dos que piden que el registro escanee imágenes:
+   `reusable-sca.yml` ya analiza la imagen con Trivy y el gate bloquea el push si hay `CRITICAL`
+   o `HIGH`, así que una imagen vulnerable no llega al registro para que este la escanee.
+4. **Endurecimiento real del clúster que no se puede comprobar sin una subscription.** Network
+   policy, Azure CNI, add-on de Azure Policy, cifrado de discos del host. Son las que más razón
+   tendrían en producción y por eso están anotadas como pendiente en
+   [`DECISIONS.md`](../DECISIONS.md), no resueltas a ciegas: subirlas sin un `plan` ni un
+   `apply` detrás sería declarar un endurecimiento que nadie ha visto funcionar.
+
+#### Un falso positivo que conviene conocer
+
+`CKV_AZURE_249` («Ensure Azure GitHub Actions OIDC trust policy is configured securely») falla
+aquí porque lee el `subject` literal del HCL, y el de este módulo se construye en un `locals` y
+se aplica con `for_each`: lo que Checkov ve es `${each.value.subject}`, una cadena sin dos
+puntos, y falla por formato. Evaluados a mano contra la lógica de la propia comprobación, los
+dos subjects que el módulo genera la pasan.
+
+Lo que importa más: su regex de repositorio es
+`(\$\{)?[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*(\})?/[^/]+`, de modo que
+`repo:org/*:ref:refs/heads/main` —un comodín sobre **todos** los repositorios de la
+organización— la **pasa**. No detecta el caso peligroso que dice prevenir. El control real son
+los dos subjects explícitos del módulo y la salida `federated_subjects`, no esa comprobación.
+
 ## Qué NO crea, a propósito
 
-Mantenerlo simple era el requisito, así que queda fuera todo lo que no hace falta para
-demostrar el pipeline:
+Queda fuera todo lo que no hace falta para demostrar el pipeline:
 
 - **Red propia.** El AKS usa la red que AKS crea por defecto. Nada de VNet, subredes ni NSG.
 - **Private link y firewall del ACR.** Requieren SKU Premium y una red propia.
@@ -64,19 +196,13 @@ demostrar el pipeline:
 
 ## Límites de lo verificado
 
-`terraform fmt -check` y `terraform validate` pasan contra los esquemas reales de
-`azurerm 5.16.0` y `azuread 3.10.0`, y se ejecutan en `framework-checks.yml`.
+`fmt`, `validate`, TFLint, Checkov y Trivy pasan contra los esquemas reales de `azurerm 5.16.0`
+y `azuread 3.10.0`, y se ejecutan en `framework-checks.yml`.
 
 **No se ha ejecutado `plan` ni `apply` contra una subscription real**, porque hacerlo exige
-credenciales de Azure que este repositorio no tiene y que no se deben inventar. `validate`
-comprueba la forma de la configuración, no que Azure acepte cada valor: cuotas, nombres ya
-tomados, disponibilidad de la SKU en la región y la política del tenant solo aparecen en un
-`plan` de verdad. Eso es el pendiente P-007.
-
-## Versiones
-
-Los proveedores van fijados a major en `versions.tf` y con hashes en `.terraform.lock.hcl`, que
-**sí se versiona**: es control de cadena de suministro, igual que los pines de Trivy o yq.
+credenciales de Azure que este repositorio no tiene y que no se deben inventar. Ninguna de las
+cinco herramientas ve cuotas, nombres globales ya tomados, disponibilidad de la SKU en la región
+ni políticas del tenant: eso solo aparece en un `plan` de verdad. Es el pendiente P-007.
 
 `azurerm 5.x` introdujo el bloque obligatorio `node_provisioning_profile`, que no existía en
 `4.x`. Si alguna vez subes el major, espera roturas de este tipo y vuelve a validar.
@@ -87,4 +213,3 @@ Queda fuera de Terraform, porque es configuración de GitHub y no de Azure:
 
 - **P-003**: crear el Environment protegido con revisores obligatorios. El nombre debe coincidir
   exactamente con `deploy_environment`, o la segunda credencial federada no sirve de nada.
-- **P-004**: proteger `main` en ambos repositorios.
