@@ -30,6 +30,25 @@ Commits en formato Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `ci
 - Tag móvil `v1` que se reapunta al último `v1.x.y` estable. Los consumidores usan `@v1`.
 - Cambios incompatibles de contrato (quitar un input, cambiar su semántica) ⇒ `v2`, nunca un `v1.x`.
 
+### Qué fija realmente un SHA, y qué no
+
+Fijar `@<sha>` en lugar de `@v1` fija **los workflows reusables, no las composite actions**. Dentro de
+cada workflow las composites se referencian con `@v1` —son trece referencias—, y `uses:` no admite
+expresiones, así que no hay forma de que hereden el ref del llamante:
+
+```yaml
+# en reusable-ci.yml, aunque el consumidor lo invoque por SHA
+uses: solutionserj-tech/devops-azure-framework/.github/actions/setup-node@v1
+```
+
+Comprobado ejecutándolo: un PR del consumidor fijado a un SHA cuya composite tenía
+`actions/setup-node@v7` descargó `actions/setup-node@v4`, que es lo que servía `v1`.
+
+Consecuencia para cadena de suministro: **un SHA congela la lógica de los workflows, pero las
+composites siguen llegando desde el `v1` móvil.** Para congelar el framework entero hoy hay que
+fijar el SHA *y* aceptar esa parte móvil, o bifurcar el repositorio. No es un detalle menor y está
+registrado como R-015.
+
 ```bash
 git tag -a v1.0.0 -m "Framework v1.0.0"
 git tag -f v1 v1.0.0

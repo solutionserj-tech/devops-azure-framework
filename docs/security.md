@@ -150,6 +150,11 @@ Tras `remove`: `### Security gate — PASS` y código de salida 0.
 Dependabot no ve estos números: no están en un `uses:`, sino dentro de cadenas de texto. Por eso
 `tool-pins-check.yml` los compara cada lunes con la última release, con `scripts/check-tool-pins.py`.
 
+> Dependabot tampoco ve las **composite actions** con un solo `directory: /`: su manifiesto vive en
+> `.github/actions/<nombre>/action.yml`, fuera de `.github/workflows/`, y hace falta una entrada por
+> directorio. `dependabot.yml` las lleva todas, y `validate-contracts.mjs` falla si se añade una
+> composite con una action de terceros y se olvida su entrada (D-036).
+
 ### Pines retenidos a propósito
 
 Dos no están al día, y no es un descuido. El chequeo los trata aparte: no cuentan como problema
@@ -168,4 +173,7 @@ Subirlos no es editar el número: hay que reescribir la invocación —`gitleaks
 es idéntico entre ambas versiones, así que esa parte no afecta al gate.
 
 Para control estricto de cadena de suministro, los consumidores pueden fijar el framework a un SHA
-de commit en lugar de `@v1` (ver [`branching.md`](branching.md#2-versionado-del-framework)).
+de commit en lugar de `@v1`. **Eso fija los workflows reusables, pero no las composite actions**, que
+dentro de los workflows se referencian con `@v1` y seguirían llegando desde el tag móvil. El alcance
+exacto, con la comprobación que lo demuestra, está en
+[`branching.md`](branching.md#qué-fija-realmente-un-sha-y-qué-no) (R-015).

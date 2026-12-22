@@ -1,10 +1,23 @@
 version: 2
 
-# Mantiene al dia las actions de terceros que el framework referencia
-# (actions/checkout, actions/setup-node, actions/upload-artifact, azure/login,
-# github/codeql-action). Dependabot NO cubre los binarios que el framework fija
-# por version en inputs o en scripts: Trivy, Gitleaks, yq y kubectl. De esos se
-# ocupa `tool-pins-check.yml`, porque viven en cadenas de texto y no en `uses:`.
+# Mantiene al dia las actions de terceros que el framework referencia.
+#
+# Hace falta UNA entrada por directorio. `directory: /` solo cubre
+# `.github/workflows/`: las composite actions no las ve, porque su manifiesto es
+# `.github/actions/<nombre>/action.yml` y vive fuera de ese arbol. Eso importa mas
+# de lo que parece: lo que el consumidor ejecuta sale sobre todo de las composites,
+# asi que un punto ciego ahi es justo el que no se puede permitir. Se descubrio
+# cuando el PR #1 de Dependabot subio `setup-node` solo en `framework-checks.yml`
+# —el CI propio, que no afecta a ningun consumidor— y dejo en `@v4` la composite
+# que si usan `reusable-ci.yml` y `reusable-sast.yml`.
+#
+# `validate-contracts.mjs` falla si una composite referencia una action de terceros
+# y su directorio no figura aqui, para que la proxima composite no vuelva a quedar
+# fuera en silencio.
+#
+# Dependabot NO cubre los binarios que el framework fija por version en inputs o en
+# scripts: Trivy, Gitleaks, yq y kubectl. De esos se ocupa `tool-pins-check.yml`,
+# porque viven en cadenas de texto y no en `uses:`.
 updates:
   - package-ecosystem: github-actions
     directory: /
@@ -12,6 +25,48 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore"
+      include: scope
+    labels:
+      - dependencias
+      - github-actions
+
+  # Composite actions: una entrada por carpeta con `action.yml`. El limite es 2
+  # porque ninguna referencia mas de dos actions de terceros, asi que basta para
+  # cubrirlas todas sin multiplicar los PRs abiertos.
+  - package-ecosystem: github-actions
+    directory: /.github/actions/docker-build
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore"
+      include: scope
+    labels:
+      - dependencias
+      - github-actions
+
+  - package-ecosystem: github-actions
+    directory: /.github/actions/kubectl-setup
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "chore"
+      include: scope
+    labels:
+      - dependencias
+      - github-actions
+
+  - package-ecosystem: github-actions
+    directory: /.github/actions/setup-node
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
     commit-message:
       prefix: "chore"
       include: scope

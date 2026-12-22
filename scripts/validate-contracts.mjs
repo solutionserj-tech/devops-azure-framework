@@ -9,6 +9,7 @@
  *  - el nombre de un artefacto no casa con lo que el gate consolida
  *  - una plantilla de referencia usa una variable que el despliegue no sustituye
  *  - un check requerido por la proteccion de rama no existe o no corre en pull request
+ *  - una composite usa una action de terceros que dependabot.yml no vigila
  */
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -249,6 +250,43 @@ if (existsSync(ACTIONS_DIR)) {
     if (!existsSync(join(dir, 'action.yml'))) fail(dir, 'falta action.yml');
     if (!existsSync(join(dir, 'README.md'))) fail(dir, 'falta README.md');
     if (!docs.includes(action)) fail(dir, `no esta documentada en ${DOCS}`);
+  }
+}
+
+// 6. Una composite que referencia una action de terceros tiene que estar en dependabot.yml.
+//    Dependabot necesita UNA entrada por directorio: `directory: /` solo mira
+//    `.github/workflows/`, y el manifiesto de una composite vive en
+//    `.github/actions/<nombre>/action.yml`, fuera de ese arbol. El punto ciego importa mas que
+//    en los workflows, porque lo que el consumidor ejecuta sale sobre todo de las composites.
+//    Esto ya paso: el PR #1 de Dependabot subio `setup-node` en framework-checks.yml —el CI
+//    propio, que no alcanza a ningun consumidor— y dejo en @v4 la composite que si usan
+//    reusable-ci.yml y reusable-sast.yml.
+const DEPENDABOT = '.github/dependabot.yml';
+if (!existsSync(DEPENDABOT)) {
+  fail(DEPENDABOT, 'no existe: las actions de terceros quedarian sin vigilar');
+} else {
+  const cfg = readFileSync(DEPENDABOT, 'utf8');
+  const cubiertos = new Set(
+    [...cfg.matchAll(/^\s*directory:\s*['"]?([^'"\s]+)['"]?\s*$/gm)].map((m) => m[1].replace(/\/$/, '')),
+  );
+  if (existsSync(ACTIONS_DIR)) {
+    for (const action of readdirSync(ACTIONS_DIR)) {
+      const dir = join(ACTIONS_DIR, action);
+      if (!statSync(dir).isDirectory()) continue;
+      const manifest = join(dir, 'action.yml');
+      if (!existsSync(manifest)) continue;
+      // Terceros: ni el propio framework ni una ruta local.
+      // `- uses:` en la misma linea es YAML valido y hay que reconocerlo igual.
+      const terceros = [...readFileSync(manifest, 'utf8').matchAll(/^\s*(?:-\s+)?uses:\s*([^\s#]+)/gm)]
+        .map((m) => m[1])
+        .filter((u) => !u.startsWith('./') && !u.startsWith('solutionserj-tech/'));
+      if (terceros.length === 0) continue;
+      const esperado = '/' + dir.split(/[\\/]/).join('/');
+      if (!cubiertos.has(esperado)) {
+        fail(manifest, `usa ${[...new Set(terceros)].join(', ')} y ${DEPENDABOT} no vigila ${esperado}: `
+          + 'esas versiones no las revisaria nadie');
+      }
+    }
   }
 }
 
