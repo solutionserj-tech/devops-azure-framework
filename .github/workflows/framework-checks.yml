@@ -199,7 +199,7 @@ jobs:
           persist-credentials: false
 
       - name: Instalar Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.13.0
           terraform_wrapper: false
