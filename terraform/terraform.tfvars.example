@@ -1,0 +1,24 @@
+# Copia a terraform.tfvars y rellena. terraform.tfvars esta en .gitignore:
+# no contiene secretos, pero si la topologia del tenant.
+
+subscription_id = "<tu-subscription-id>"
+tenant_id       = "<tu-tenant-id>"
+
+resource_group_name = "<tu-resource-group>"
+location            = "<tu-region>" # p.ej. brazilsouth
+
+acr_name         = "<tu-acr>" # solo minusculas y digitos, sin guiones
+aks_cluster_name = "<tu-cluster>"
+aks_namespace    = "<tu-namespace>"
+
+github_org        = "solutionserj-tech"
+github_repository = "mibanco-challenge-api"
+
+# deploy_environment = "production"
+# aks_node_count     = 2
+# aks_vm_size        = "Standard_B2s"
+
+# tags = {
+#   proyecto = "<tu-proyecto>"
+#   gestion  = "terraform"
+# }

@@ -25,3 +25,15 @@ Thumbs.db
 # ejemplo de CodeQL, Trivy y Gitleaks. Son codigo de prueba y deben versionarse;
 # sin ellos, `node --test` falla en framework-checks.yml.
 !tests/fixtures/**
+
+# Terraform
+# El lock SI se versiona: fija los hashes de los proveedores, que es control de
+# cadena de suministro, igual que los pines de Trivy o yq.
+terraform/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+# terraform.tfvars no lleva secretos, pero si la topologia del tenant.
+terraform.tfvars
+*.auto.tfvars

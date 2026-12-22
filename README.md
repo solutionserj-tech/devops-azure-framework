@@ -92,6 +92,7 @@ templates/kubernetes/ manifiestos de referencia para el consumidor
 tests/                pruebas del motor de gates (node --test, sin dependencias)
 scripts/              validate-contracts.mjs, validate-yaml.py,
                       verify-rendered-manifests.py, check-tool-pins.py
+terraform/            ACR, AKS e identidad federada (opcional; ver su README)
 docs/
 ```
 
@@ -117,6 +118,9 @@ python scripts/validate-yaml.py
 
 # Pines de herramientas contra la última release de cada una
 python scripts/check-tool-pins.py
+
+# Terraform: forma de la configuración contra el esquema real de los proveedores
+cd terraform && terraform fmt -check -recursive && terraform init -backend=false && terraform validate
 ```
 
 Las cuatro primeras se ejecutan en `framework-checks.yml`, el check requerido de `main` en este

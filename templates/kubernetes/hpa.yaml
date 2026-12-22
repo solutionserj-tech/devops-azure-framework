@@ -5,14 +5,14 @@
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: ${APP_NAME}
+  name: tu-app
   labels:
-    app.kubernetes.io/name: ${APP_NAME}
+    app.kubernetes.io/name: tu-app
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: ${APP_NAME}
+    name: tu-app
   minReplicas: 2
   maxReplicas: 6
   metrics:

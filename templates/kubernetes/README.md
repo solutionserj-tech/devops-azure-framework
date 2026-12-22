@@ -25,8 +25,25 @@ explícita para no tocar nada más del manifiesto:
 | `${RUN_URL}` | Run de Actions que originó el despliegue. |
 | `${DEPLOYED_AT}` / `${DEPLOYED_BY}` | Momento y actor del despliegue. |
 
-En las plantillas, además, `${APP_NAME}`, `${PROJECT_NAME}` y `${PROJECT_DOMAIN}` marcan lo que hay
-que renombrar al copiarlas.
+### Lo que renombras tú
+
+Lo anterior lo rellena la tubería. Lo que sigue **no**, y por eso no se escribe como `${…}`: si se
+escribiera igual, copiar la plantilla y no tocarla acabaría en un `kubectl apply` fallido con
+`name: ${APP_NAME}` literal.
+
+| Marca | Cámbiala por |
+| --- | --- |
+| `tu-app` | El nombre de tu aplicación. |
+| `tu-proyecto` | El valor de `app.kubernetes.io/part-of`. |
+| `tu-dominio.ejemplo` | El prefijo de tus anotaciones de trazabilidad. |
+
+`validate-contracts.mjs` comprueba que estas plantillas no usen ninguna variable `${…}` fuera de la
+lista de arriba, para que la confusión no vuelva.
+
+> **Antes de copiar nada**, mira si te sirve `manifests-source: framework`: la composite action
+> [`k8s-manifests`](../../.github/actions/k8s-manifests/) renderiza un Deployment y un Service
+> equivalentes sin que tengas YAML en tu repositorio. Estas plantillas son para cuando necesitas
+> algo que la action no expone, o un HPA o un Ingress.
 
 ## Decisiones de seguridad del pod
 
