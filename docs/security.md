@@ -150,6 +150,11 @@ Tras `remove`: `### Security gate — PASS` y código de salida 0.
 Dependabot no ve estos números: no están en un `uses:`, sino dentro de cadenas de texto. Por eso
 `tool-pins-check.yml` los compara cada lunes con la última release, con `scripts/check-tool-pins.py`.
 
+> Dependabot tampoco ve las **composite actions** con un solo `directory: /`: su manifiesto vive en
+> `.github/actions/<nombre>/action.yml`, fuera de `.github/workflows/`, y hace falta una entrada por
+> directorio. `dependabot.yml` las lleva todas, y `validate-contracts.mjs` falla si se añade una
+> composite con una action de terceros y se olvida su entrada (D-036).
+
 ### Pines retenidos a propósito
 
 Dos no están al día, y no es un descuido. El chequeo los trata aparte: no cuentan como problema
