@@ -32,6 +32,11 @@ Thumbs.db
 terraform/.terraform/
 *.tfstate
 *.tfstate.*
+# Un plan guardado lleva la configuracion completa ya resuelta, con los
+# identificadores del tenant dentro: es tan sensible como el estado. El patron
+# con comodin no basta, porque `terraform plan -out=tfplan` -que es lo que
+# recomiendan el README y la doc- produce un fichero sin extension.
+tfplan
 *.tfplan
 crash.log
 # terraform.tfvars no lleva secretos, pero si la topologia del tenant.
