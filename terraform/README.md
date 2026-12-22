@@ -11,12 +11,23 @@ caminos producen el mismo resultado; usa uno u otro, no los dos sobre los mismos
 ## Uso
 
 ```bash
+# Requisito previo, una sola vez por suscripcion. Sin esto el apply falla a
+# mitad con MissingSubscriptionRegistration, con el grupo de recursos ya creado.
+for ns in Microsoft.ContainerRegistry Microsoft.ContainerService Microsoft.Compute Microsoft.Network; do
+  az provider register --namespace "$ns"
+done
+
 cd terraform
 cp terraform.tfvars.example terraform.tfvars   # y rellénalo
 terraform init
 terraform plan
 terraform apply
 ```
+
+> **El registro de proveedores no lo hace Terraform a propósito.** `azurerm` sabe hacerlo, pero
+> exige `*/register/action` sobre la suscripción, y la identidad del pipeline no llega al plano de
+> la suscripción: sus cuatro roles se acotan al registro y al clúster. El detalle y los comandos de
+> comprobación están en el punto 0 de [`docs/azure-setup.md`](../docs/azure-setup.md).
 
 Al terminar, `terraform output -raw gh_cli_commands` imprime los comandos de `gh` que dejan el
 repositorio consumidor configurado. **Léelos antes de ejecutarlos**: escriben variables y
