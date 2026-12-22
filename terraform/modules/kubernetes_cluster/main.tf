@@ -17,6 +17,14 @@ resource "azurerm_kubernetes_cluster" "this" {
     name       = "system"
     node_count = var.node_count
     vm_size    = var.vm_size
+
+    # Se declara aunque coincida con lo que AKS pone por defecto. Si no se
+    # declara, Azure lo rellena solo y cada `plan` propone quitarlo: un plan que
+    # nunca sale limpio deja de servir para detectar deriva, que es justo para lo
+    # que se ejecuta en CI.
+    upgrade_settings {
+      max_surge = var.node_pool_max_surge
+    }
   }
 
   # Obligatorio desde azurerm 5.x. `Manual` mantiene el pool fijo de arriba. El

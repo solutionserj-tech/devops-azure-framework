@@ -22,6 +22,12 @@ github_repository = "mibanco-challenge-api"
 # ---- Opcionales, con el valor por defecto a la vista ----
 # acr_sku                    = "Basic"
 # deploy_environment         = "production"
+
+# Solo si el repositorio consumidor usa subjects inmutables -por defecto en los
+# creados desde el 15/07/2026-. Copia tal cual lo que devuelva GitHub:
+#   gh api repos/<org>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
+# Dejarlo vacio con un repositorio inmutable falla con AADSTS700213.
+# github_subject_prefix      = "repo:miorg@123456/mirepo@7890123"
 # aks_node_count             = 2
 # aks_vm_size                = "Standard_B2s"
 # aks_kubernetes_version     = null  # null = la que elija AKS

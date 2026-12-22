@@ -109,6 +109,17 @@ variable "github_repository" {
   type        = string
 }
 
+variable "github_subject_prefix" {
+  description = <<-EOT
+    Prefijo del `subject` de las credenciales federadas. Vacio usa el clasico
+    `repo:<org>/<repo>`. Rellenalo con lo que devuelva GitHub cuando el
+    repositorio use subjects inmutables (por defecto desde el 15/07/2026):
+      gh api repos/<org>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
+  EOT
+  type        = string
+  default     = ""
+}
+
 variable "deploy_environment" {
   description = <<-EOT
     Environment protegido de GitHub. Tiene que coincidir EXACTAMENTE con el nombre

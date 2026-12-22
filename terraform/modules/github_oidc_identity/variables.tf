@@ -32,3 +32,30 @@ variable "deploy_environment" {
   type        = string
   default     = "production"
 }
+
+variable "subject_prefix" {
+  description = <<-EOT
+    Prefijo del `subject`, desde `repo:` hasta justo antes de `:ref:` o de
+    `:environment:`. Vacio construye el clasico `repo:<org>/<repo>`.
+
+    Hace falta cuando el repositorio consumidor usa "subjects inmutables", que
+    llevan dentro los IDs numericos de la organizacion y del repositorio
+    -`repo:<org>@<id>/<repo>@<id>`-. Es el comportamiento por defecto en los
+    repositorios creados desde el 15 de julio de 2026, y los IDs no se pueden
+    quitar. Dejar el clasico en ese caso falla con AADSTS700213.
+
+    El valor exacto lo da GitHub; no se compone a mano:
+      gh api repos/<org>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition = var.subject_prefix == "" || (
+      startswith(var.subject_prefix, "repo:") &&
+      !strcontains(var.subject_prefix, ":ref:") &&
+      !strcontains(var.subject_prefix, ":environment:")
+    )
+    error_message = "Es solo el prefijo, no el subject entero: empieza por `repo:` y termina antes de `:ref:` o `:environment:`."
+  }
+}

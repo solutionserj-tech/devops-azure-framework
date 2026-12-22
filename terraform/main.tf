@@ -44,6 +44,7 @@ module "github_oidc_identity" {
   github_org         = var.github_org
   github_repository  = var.github_repository
   deploy_environment = var.deploy_environment
+  subject_prefix     = var.github_subject_prefix
 }
 
 # Va el ultimo a proposito: es el unico que necesita conocer a los tres
