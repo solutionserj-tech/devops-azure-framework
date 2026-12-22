@@ -24,15 +24,30 @@ variable "tenant_id" {
 }
 
 variable "node_count" {
-  description = "Nodos del pool por defecto."
+  description = "Nodos del pool por defecto. Dos o mas para tener resiliencia de nodo; uno solo vale para entornos de prueba."
   type        = number
   default     = 2
 
-  # Dos, no uno: con un solo nodo un rollout con `maxUnavailable: 0` no tiene
-  # donde programar el pod nuevo y se queda esperando para siempre.
+  # El minimo es uno, pero el valor por defecto sigue siendo dos: lo barato
+  # hay que pedirlo a proposito.
+  #
+  # El motivo que antes exigia dos es real pero condicional, no absoluto. La
+  # plantilla del framework despliega con `maxUnavailable: 0` y `maxSurge: 1`,
+  # asi que un rollout necesita hueco para un pod mas, y con un unico nodo ese
+  # hueco tiene que salir del mismo nodo. Con los valores por defecto -dos
+  # replicas de 50m de CPU y 96Mi de memoria- los tres pods caben de sobra en
+  # un Standard_B2s, y la plantilla no lleva `podAntiAffinity` ni
+  # `topologySpreadConstraints` que obliguen a repartirlos entre nodos. Subir
+  # `replicas` o las peticiones sin subir el nodo si deja el rollout esperando
+  # hueco indefinidamente.
+  #
+  # Lo que un solo nodo cuesta siempre, quepa o no el surge: no hay
+  # resiliencia de nodo -si cae, caen todas las replicas- y un upgrade del
+  # cluster no tiene donde drenar, asi que `maxUnavailable: 0` deja de ser una
+  # promesa que el cluster pueda cumplir.
   validation {
-    condition     = var.node_count >= 2
-    error_message = "Hacen falta al menos dos nodos para que un rollout sin indisponibilidad pueda reprogramar."
+    condition     = var.node_count >= 1
+    error_message = "El pool necesita al menos un nodo."
   }
 }
 
