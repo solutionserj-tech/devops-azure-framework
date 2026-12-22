@@ -41,7 +41,7 @@ runs:
     # Kubernetes, fijadas por tag mayor. Es la fuente de primera parte para
     # ambos binarios.
     - name: Instalar kubectl ${{ inputs.kubectl-version }}
-      uses: azure/setup-kubectl@v4
+      uses: azure/setup-kubectl@v5
       with:
         version: ${{ inputs.kubectl-version }}
 
