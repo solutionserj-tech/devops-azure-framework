@@ -432,7 +432,7 @@ jobs:
 
       - name: Publicar reportes del escaneo
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.scan-artifact-name }}
           path: reports/image-scan
@@ -442,7 +442,7 @@ jobs:
       # El tar solo se publica si el gate de imagen paso: una imagen que no
       # supera el gate no debe llegar al job de publicacion.
       - name: Publicar imagen como artefacto
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.artifact-name }}
           path: |
