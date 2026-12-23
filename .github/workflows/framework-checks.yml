@@ -59,6 +59,59 @@ jobs:
         shell: bash
         run: node --test "tests/**/*.test.mjs"
 
+      # Responde "¿hace falta mover v1?" sin que nadie tenga que acordarse de
+      # mirarlo. Lo que decide la respuesta es el diff sobre lo que un consumidor
+      # invoca, no cuantos commits hay: el recuento se escribia a mano en
+      # DECISIONS.md y se desfasaba en el mismo commit que lo escribia.
+      #
+      # El filtro es `reusable-*.yml` y no `.github/workflows/` entero porque en
+      # ese directorio viven tambien framework-checks.yml y tool-pins-check.yml,
+      # que son la CI propia y no los invoca ningun consumidor. Con el filtro
+      # ancho, este mismo PR se habria denunciado a si mismo.
+      #
+      # El checkout usa persist-credentials: false, asi que el fetch del tag va
+      # sin autenticar: funciona porque el repositorio es publico. Si dejara de
+      # serlo, el paso avisa y sigue, no rompe la CI.
+      #
+      # NO falla nunca, a proposito. El orden correcto es mergear primero y mover
+      # el tag despues, asi que un rojo aqui bloquearia el flujo normal en lugar
+      # de ayudar. Avisa y lo deja escrito en el resumen del run.
+      - name: Entrega via v1
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+
+          if ! git fetch --depth=1 origin +refs/tags/v1:refs/tags/v1 >/dev/null 2>&1; then
+            echo "::warning::No se pudo leer el tag 'v1'; no se comprueba si hace falta moverlo."
+            exit 0
+          fi
+
+          consumible="$(git diff --name-only v1 HEAD -- \
+            '.github/workflows/reusable-*.yml' '.github/actions/' 'policies/' 2>/dev/null)"
+
+          {
+            echo ""
+            echo "#### Entrega via \`v1\`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -z "$consumible" ]; then
+            echo "::notice::Nada consumible cambia respecto a 'v1': no hace falta mover el tag."
+            echo "No hace falta mover \`v1\`: nada que un consumidor invoque cambia respecto al tag." \
+              >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Hay cambios que 'v1' todavia no entrega. Mover el tag DESPUES de mergear."
+            {
+              echo "**Hay cambios que \`v1\` todavia no entrega.** Mover el tag despues de mergear,"
+              echo "o los consumidores no recibiran nada de esto:"
+              echo ""
+              echo '```'
+              echo "$consumible"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Resumen
         if: always()
         shell: bash
@@ -71,6 +124,7 @@ jobs:
             echo "- actionlint sobre \`.github/workflows/\`"
             echo "- contratos: \`workflow_call\` exclusivo, \`timeout-minutes\`, \`permissions\` y documentacion en \`docs/workflows.md\`"
             echo "- pruebas del motor de gates (\`node --test\`)"
+            echo "- si \`v1\` entrega lo que hay en la rama"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Ejecuta de verdad la plantilla de Kubernetes en un runner y comprueba el
