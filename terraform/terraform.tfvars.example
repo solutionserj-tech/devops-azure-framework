@@ -36,3 +36,22 @@ github_repository = "mibanco-challenge-api"
 # tags = {
 #   proyecto = "<tu-proyecto>"
 # }
+
+# ---- Mas de un repositorio consumidor ----
+# Cada repositorio necesita su PROPIA identidad: el subject del token de OIDC
+# lleva dentro el repositorio, asi que una credencial emitida para uno no sirve
+# para otro. Cada entrada crea application, service principal, las dos
+# credenciales federadas y las tres asignaciones de rol del pipeline sobre el
+# mismo registro, el mismo cluster y el mismo namespace.
+#
+# La clave del mapa entra en las direcciones del estado: cambiarla recrea la
+# identidad, y con ella el client_id que hay que volver a poner en el secreto del
+# repositorio.
+#
+# additional_consumers = {
+#   py = {
+#     github_repository     = "mibanco-challenge-api-py"
+#     deploy_environment    = "development"
+#     github_subject_prefix = "repo:miorg@123456/mirepo-py@7890124"
+#   }
+# }
