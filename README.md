@@ -76,6 +76,7 @@ Ejemplo completo de consumidor (CI, CD y rollback): [`mibanco-challenge-api/.git
 | [`docs/rollback.md`](docs/rollback.md) | Estrategia, disparadores, controles y procedimiento de demostración. |
 | [`docs/azure-setup.md`](docs/azure-setup.md) | OIDC, roles mínimos, variables, Environment protegido y errores frecuentes. |
 | [`docs/branching.md`](docs/branching.md) | Ramas, versionado `@v1` y protección de `main`. |
+| [`docs/pruebas.md`](docs/pruebas.md) | Casos de prueba por nivel, con escenario de error y arreglo; y qué no cubre ninguno. |
 | [`DECISIONS.md`](DECISIONS.md) | Decisiones, supuestos, riesgos y pendientes. |
 
 ## Estructura
@@ -90,6 +91,7 @@ policies/
   exceptions.yml      plantilla; vacía a propósito
 templates/kubernetes/ manifiestos de referencia para el consumidor
 tests/                pruebas del motor de gates (node --test, sin dependencias)
+                      catalogo completo por nivel en docs/pruebas.md
 scripts/              validate-contracts.mjs, validate-yaml.py,
                       verify-rendered-manifests.py, check-tool-pins.py
 terraform/            ACR, AKS e identidad federada (opcional; raiz + 4 modulos, ver su README)
