@@ -55,9 +55,11 @@ que corre entero en menos de un minuto.
 Responde: *¿la lógica decide bien?* Ejecuta código real contra entradas fijas, sin red y sin runner.
 Aquí vive el motor de gates, que es donde se decide si un PR se bloquea.
 
-### Lo que ya está: 13 pruebas sobre `gate.mjs`
+### Lo que ya está: 18 pruebas sobre `gate.mjs`
 
-`node --test "tests/**/*.test.mjs"` — fixtures en `tests/fixtures/{clean,dirty,image-only}/`.
+`node --test "tests/**/*.test.mjs"` — fixtures en
+`tests/fixtures/{clean,dirty,image-only,dast,dast-high,dast-roto}/`. La fixture `dast/` es el
+informe que ZAP escribió de verdad contra la imagen del consumidor de Python, no uno inventado.
 
 | ID | Qué comprueba | Si falla |
 | --- | --- | --- |
@@ -74,12 +76,17 @@ Aquí vive el motor de gates, que es donde se decide si un PR se bloquea.
 | ✅ UNI-11 | `CONTROLS` acota el alcance: solo se evalúa imagen | Es lo que permite que el gate de imagen no exija reportes de SAST en `main` (D-017) |
 | ✅ UNI-12 | `CONTROLS` ignora hallazgos fuera de alcance | |
 | ✅ UNI-13 | `CONTROLS` con un valor desconocido es error de configuración | |
+| ✅ UNI-19 | DAST: con umbral `low` bloquean los `riskcode` 1 y el 0 informativo no | Es el umbral real de la política. Si deja de bloquear, el control volvió a ser decorativo |
+| ✅ UNI-20 | DAST: con umbral `medium` ese mismo informe habría pasado | **El caso que justifica el umbral.** No prueba el código: prueba que `low` no es un capricho. Es R-022 reproducido a propósito, para verlo fallar |
+| ✅ UNI-21 | DAST: `riskcode` 3 se normaliza a `high` y bloquea con cualquier umbral útil | ZAP no tiene Critical. Si esta correspondencia se rompe, los hallazgos graves se reclasifican hacia abajo en silencio |
+| ✅ UNI-22 | DAST: una excepción vigente por `pluginid` suprime su alerta y deja las demás | El identificador de ZAP es el `pluginid`: si no casa, las excepciones del consumidor no suprimen nada o lo suprimen todo |
+| ✅ UNI-23 | **DAST: un informe con otra forma es error de configuración, no cero hallazgos** | Es UNI-14 resuelto para este parser. Si deja de fallar, un cambio de formato de ZAP pasa a verde sin que nadie lo note |
 
 ### Lo que falta, y por qué importa
 
 | ID | Qué comprueba | Si falla / por qué no está cubierto |
 | --- | --- | --- |
-| ⬜ UNI-14 | **Un reporte presente pero con esquema desconocido no puede dar verde** | El hueco más serio del catálogo. `controlsSeen` registra el control **por nombre de fichero**, y los parsers devuelven `[]` ante una forma que no entienden: `fromTrivy` lee `doc.Results[].Vulnerabilities[]`, `fromGitleaks` exige un array, `fromSarif` lee `doc.runs`. Si una herramienta cambia su JSON, el gate ve cero hallazgos, da el control por ejecutado y **pasa**. El diseño *fail-closed* cubre el reporte ausente, no el ilegible. El caso: una fixture con `{}` y otra con claves renombradas deben terminar en error de configuración, no en cero hallazgos |
+| ⬜ UNI-14 | **Un reporte presente pero con esquema desconocido no puede dar verde** —en `fromTrivy`, `fromGitleaks` y `fromSarif` | El hueco más serio del catálogo, hoy reducido a tres de los cuatro parsers. `controlsSeen` registra el control **por nombre de fichero**, y esos tres devuelven `[]` ante una forma que no entienden: `fromTrivy` lee `doc.Results[].Vulnerabilities[]`, `fromGitleaks` exige un array, `fromSarif` lee `doc.runs`. Si una herramienta cambia su JSON, el gate ve cero hallazgos, da el control por ejecutado y **pasa**. El diseño *fail-closed* cubre el reporte ausente, no el ilegible. `fromZap` ya no lo hereda: registra el error de configuración y está cubierto por UNI-23, que es exactamente la forma que les falta a los otros tres. El caso: una fixture con `{}` y otra con claves renombradas deben terminar en error de configuración, no en cero hallazgos |
 | ⬜ UNI-15 | `validate-contracts.mjs` no tiene pruebas | Es quien decide si el framework es coherente consigo mismo —diez invariantes— y nadie comprueba que **detecte** las violaciones. Hoy solo sabemos que no se queja del repositorio actual |
 | ⬜ UNI-16 | `verify-rendered-manifests.py` no tiene pruebas | Se le pasa la salida real de la action y pasa. Nadie comprueba que **rechace** un manifiesto relajado. Mientras no exista, su verde significa «el script corrió», no «el endurecimiento está» |
 | ⬜ UNI-17 | `check-tool-pins.py` no tiene pruebas | Compara versiones fijadas con las últimas releases. Un error de comparación semántica deja pines viejos pasando por actuales |
@@ -215,7 +222,7 @@ cobertura.
 
 | Hueco | Por qué no está | Dónde está registrado |
 | --- | --- | --- |
-| **Control dinámico (DAST)** | Nada prueba la aplicación en ejecución. Y añadir un escáner aquí sería peor: dos endpoints sin parámetros, sin autenticación y sin base de datos dan un verde que no ha probado nada | R-022, P-014 |
+| **Control dinámico (DAST): lo que el baseline pasivo no alcanza** | El control existe desde el 2026-12-23 (D-046) y mira la aplicación en ejecución, pero es **pasivo**: observa el tráfico que genera al navegar y no ataca. Siguen sin probarse inyección, autenticación, lógica de negocio y límites de tasa. No es un pentest. Y está **apagado por defecto**: un consumidor que no lo active no tiene control dinámico ninguno | R-022, D-046 |
 | **Carga y rendimiento** | No se ha medido nada. `replicas: 2` y los límites de CPU/memoria son valores elegidos, no medidos | — |
 | **Resiliencia de nodo** | Con un solo nodo no hay nada que probar: si cae, caen todas las réplicas | R-017 |
 | **Comportamiento bajo fallo** | Casi todo lo verificado es el camino feliz. COM-05, SIS-08, SIS-09 y OPE-05 son el mismo hueco visto desde cuatro sitios: **lo que se ha visto pasar no se ha visto fallar** | Anexo A del informe técnico |
@@ -224,7 +231,8 @@ cobertura.
 ## Por dónde empezar si hay que priorizar
 
 1. **UNI-14** — un reporte ilegible dando verde es un fallo de seguridad silencioso, y es el único hueco
-   de este catálogo que puede hacer pasar un PR que debía bloquearse.
+   de este catálogo que puede hacer pasar un PR que debía bloquearse. Ya no es trabajo en blanco:
+   `fromZap` y UNI-23 son la forma exacta que hay que repetir en los otros tres parsers.
 2. **COM-05 / OPE-05** — ver fallar el smoke, en despliegue y en rollback. Son dos fixtures y una imagen
    rota a propósito.
 3. **UNI-16** — comprobar que el verificador de manifiestos rechaza un manifiesto relajado; hoy su verde
