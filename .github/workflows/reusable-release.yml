@@ -16,6 +16,16 @@ on:
         type: boolean
         required: false
         default: false
+      # Estos nueve se reenvian tal cual a reusable-ci.yml. Antes no estaban, y
+      # eso hacia que la ruta de CD ignorase el runtime y los comandos del
+      # consumidor: en `main` se ejecutaba `npm ci` aunque el proyecto no fuera
+      # de Node. Los defaults son identicos a los de reusable-ci.yml para que
+      # anadirlos no cambie el comportamiento de quien ya invoca este workflow.
+      runtime:
+        description: 'Runtime del proyecto: node o python.'
+        type: string
+        required: false
+        default: node
       runtime-version:
         type: string
         required: false
@@ -24,6 +34,38 @@ on:
         type: string
         required: false
         default: '.'
+      cache-dependency-path:
+        type: string
+        required: false
+        default: ''
+      install-command:
+        type: string
+        required: false
+        default: 'npm ci'
+      lint-command:
+        type: string
+        required: false
+        default: 'npm run lint'
+      build-command:
+        type: string
+        required: false
+        default: 'npm run build'
+      test-unit-command:
+        type: string
+        required: false
+        default: 'npm run test:unit'
+      test-integration-command:
+        type: string
+        required: false
+        default: 'npm run test:integration'
+      coverage-command:
+        type: string
+        required: false
+        default: 'npm run test:coverage'
+      coverage-path:
+        type: string
+        required: false
+        default: 'coverage/coverage-summary.json'
       min-coverage:
         type: number
         required: false
@@ -254,8 +296,17 @@ jobs:
     permissions:
       contents: read
     with:
+      runtime: ${{ inputs.runtime }}
       runtime-version: ${{ inputs.runtime-version }}
       working-directory: ${{ inputs.working-directory }}
+      cache-dependency-path: ${{ inputs.cache-dependency-path }}
+      install-command: ${{ inputs.install-command }}
+      lint-command: ${{ inputs.lint-command }}
+      build-command: ${{ inputs.build-command }}
+      test-unit-command: ${{ inputs.test-unit-command }}
+      test-integration-command: ${{ inputs.test-integration-command }}
+      coverage-command: ${{ inputs.coverage-command }}
+      coverage-path: ${{ inputs.coverage-path }}
       typecheck-command: ${{ inputs.typecheck-command }}
       min-coverage: ${{ inputs.min-coverage }}
       runs-on: ${{ inputs.runs-on }}

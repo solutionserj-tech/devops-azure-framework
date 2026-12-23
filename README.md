@@ -84,7 +84,7 @@ Ejemplo completo de consumidor (CI, CD y rollback): [`mibanco-challenge-api/.git
 ```
 .github/
   workflows/          10 reusable-*.yml + framework-checks.yml y tool-pins-check.yml (CI propia)
-  actions/            7 composite actions, cada una con su README
+  actions/            8 composite actions, cada una con su README
   dependabot.yml      actualización semanal de las acciones de terceros
 policies/
   security-policy.yml umbrales de bloqueo y reglas de las excepciones
