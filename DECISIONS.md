@@ -4,7 +4,9 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 
 ## Versión publicada
 
-**`v1` → `v1.8.0`** (commit `6642e40`, 2026-12-22). `git rev-list --count v1..origin/main` = **6**: los PR #20, #21, #22, #23, #24 y #25. **No hace falta mover el tag**, y eso es una comprobación, no una suposición: `git diff --name-only v1 origin/main -- '.github/workflows/' '.github/actions/' 'policies/'` sale vacío. Los seis commits tocan documentación, `terraform/` y `.gitignore`, nada que un consumidor invoque.
+**`v1` → `v1.8.0`** (commit `6642e40`, 2026-12-22). **No hace falta mover el tag**, y eso es una comprobación, no una suposición: `git diff --name-only v1 origin/main -- '.github/workflows/reusable-*.yml' '.github/actions/' 'policies/'` sale vacío. El filtro no es `.github/workflows/` entero porque ahí viven también `framework-checks.yml` y `tool-pins-check.yml`, que son la CI propia y no los invoca nadie. Lo que ha entrado en `main` desde el tag toca documentación, `terraform/` y `.gitignore`: nada que un consumidor invoque.
+
+Aquí ya no se escribe **cuántos** commits hay. Ese número se quedaba desfasado en el mismo commit que lo escribía —el propio PR que lo actualizaba era un commit más—, hubo que corregirlo en el #25 y en el #26, y volvía a estar mal al escribir esto. Además no respondía a la pregunta: lo que decide si hay que mover el tag es el diff sobre las rutas consumibles, no el recuento. Ahora lo comprueba `framework-checks.yml` en cada ejecución y lo deja escrito en el resumen del job, avisando cuando `v1` se queda atrás. Un dato que se calcula no se desfasa.
 
 Se registra aquí porque en este repositorio **mergear a `main` no entrega nada**: los consumidores
 usan `@v1`, un alias móvil que se resuelve al arrancar el workflow, así que lo que publica es mover
