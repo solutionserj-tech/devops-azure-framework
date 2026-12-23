@@ -4,7 +4,7 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 
 ## Versión publicada
 
-**`v1` → `v1.8.0`** (commit `6642e40`, 2026-12-22). **No hace falta mover el tag**, y eso es una comprobación, no una suposición: `git diff --name-only v1 origin/main -- '.github/workflows/reusable-*.yml' '.github/actions/' 'policies/'` sale vacío. El filtro no es `.github/workflows/` entero porque ahí viven también `framework-checks.yml` y `tool-pins-check.yml`, que son la CI propia y no los invoca nadie. Lo que ha entrado en `main` desde el tag toca documentación, `terraform/` y `.gitignore`: nada que un consumidor invoque.
+**`v1` → `v1.9.0`** (commit `c8dc200`, 2026-12-23). Al día: `git diff --name-only v1 origin/main -- '.github/workflows/reusable-*.yml' '.github/actions/' 'policies/'` sale vacío. El filtro no es `.github/workflows/` entero porque ahí viven también `framework-checks.yml` y `tool-pins-check.yml`, que son la CI propia y no los invoca nadie.
 
 Aquí ya no se escribe **cuántos** commits hay. Ese número se quedaba desfasado en el mismo commit que lo escribía —el propio PR que lo actualizaba era un commit más—, hubo que corregirlo en el #25 y en el #26, y volvía a estar mal al escribir esto. Además no respondía a la pregunta: lo que decide si hay que mover el tag es el diff sobre las rutas consumibles, no el recuento. Ahora lo comprueba `framework-checks.yml` en cada ejecución y lo deja escrito en el resumen del job, avisando cuando `v1` se queda atrás. Un dato que se calcula no se desfasa.
 
@@ -12,11 +12,24 @@ Se registra aquí porque en este repositorio **mergear a `main` no entrega nada*
 usan `@v1`, un alias móvil que se resuelve al arrancar el workflow, así que lo que publica es mover
 ese tag (R-005, R-010, D-024). Sin este dato, leer el historial de `main` no dice qué está vivo.
 
-El detalle de cada versión está en los propios tags —`git tag -n20 v1.8.0`— y no se duplica aquí.
-Lo que sí conviene saber de la última: `v1.8.0` **no cambia nada consumible**. Comprobado con
-`git diff v1.7.0 v1.8.0`, ningún workflow reusable y ninguna composite action cambian; lo único
-que se movió dentro de `.github/` es `framework-checks.yml`, la CI propia, que ningún consumidor
-invoca.
+El detalle de cada versión está en los propios tags —`git tag -n30 v1.9.0`— y no se duplica aquí.
+Lo que sí conviene saber de la última: `v1.9.0` **sí cambia cosas consumibles**, y es la primera en
+varias versiones que lo hace. Son tres sitios —cuatro ficheros, contando el `README.md` de la
+composite—: la composite nueva `.github/actions/setup-python` y los dos reusables que aprenden a
+distinguir runtime, `reusable-ci.yml` y `reusable-release.yml`.
+
+**No rompe a los consumidores que ya existen**, y está comprobado sobre `main` ya mergeado y no
+sobre la rama: los 14 inputs que comparten `reusable-ci.yml` y `reusable-release.yml` tienen
+*defaults* idénticos, ningún input de CI es obligatorio, y `runtime` sigue valiendo `node` por
+defecto en ambos. El consumidor de Node no toca nada. Por eso el salto es de *minor* y no de
+*major*: función nueva, misma superficie.
+
+Esta vez el aviso no lo escribió nadie a mano. El paso `Entrega via v1` de `framework-checks.yml`
+—añadido en el #28— avisó solo en el PR y otra vez en `main`:
+`##[warning]Hay cambios que 'v1' todavia no entrega. Mover el tag DESPUES de mergear.`
+Fue **la primera vez que esa rama del `if` se ejecutó**: hasta entonces solo se había visto pasar el
+`::notice::` de «nada consumible cambia», que es justo lo que COM-05 y SIS-08 de `docs/pruebas.md`
+señalan como hueco —controles vistos pasar pero nunca morder—. Este ya ha mordido.
 
 ## Decisiones
 
@@ -132,7 +145,7 @@ no estará vivo hasta que `v1` se mueva y Azure emita su identidad.
 | P-013 | Poner `aks_local_account_disabled` a `true` y volver a aplicar. Hoy está en `false`, que es el valor por defecto del módulo **a propósito**: desactivar las cuentas locales antes de comprobar que se entra por Entra ID deja a cualquiera fuera del clúster. Mientras siga en `false`, quien tenga permisos sobre la suscripción puede saltarse el RBAC de Entra ID con `az aks get-credentials --admin`, que es justo lo que el diseño quiere impedir —de hecho se usó así, una vez, para crear el namespace del arranque—. El pipeline **ya entra sin credenciales locales**: el despliegue del 2026-12-22 se autenticó solo por OIDC, así que la condición está cumplida y lo que falta es aplicarlo. El rollback, la última prueba que todavía podía necesitar esa vía, se ejercitó el 2026-12-23 y se autenticó solo por OIDC (P-007), así que ya no queda nada esperando: solo aplicarlo. | Usuario |
 | P-014 | Decidir qué se hace con la ausencia de control dinámico (R-022). Las opciones no son «añadir un escáner o no»: son dejarlo registrado como fuera de alcance con el motivo escrito, o darle a la aplicación una superficie que merezca escanearse —endpoints con parámetros, autenticación— y entonces sí un escaneo dinámico contra el servicio ya desplegado, después del smoke y antes de dar el release por bueno. Mientras no se decida, lo que no puede pasar es que «SAST + SCA + secretos + imagen» se lea como «cubierto». | Usuario |
 | P-015 | Corregir las dos cosas que R-023 dejó al descubierto. Una es documentación y es inmediata: la descripción de `skip-ci` y el `README.md` del consumidor prometen que no se reconstruye, y se reconstruye. La otra es una decisión: si el tag del commit tiene que ser inmutable de verdad, `reusable-acr-publish.yml` debe rechazar un tag que ya exista —el SKU Basic del ACR no ofrece bloqueo por política—, y entonces redesplegar el mismo commit solo puede ir por digest. La alternativa honesta es admitir que el tag es un alias y que la identidad real es el digest, que es lo que el despliegue ya usa, y dejar de llamarlo inmutable donde hoy se hace. | Framework |
-| P-016 | Dar de alta el segundo consumidor, `mibanco-challenge-api-py`, en GitHub y en Azure. El codigo esta escrito y probado en local —ruff, mypy estricto, 18 pruebas, 96,49 % de cobertura, imagen construida y arrancada como UID 1001 con `/health` en 200—, y el framework ya acepta `runtime: python`, pero **nada de eso esta publicado**. Faltan, en este orden: mover `v1` a una version que incluya el runtime de Python, porque si no el job `CI` del nuevo repositorio falla con `runtime 'python' no soportado`; crear el repositorio **publico**, que es lo que hace que el Environment con revisor obligatorio funcione (R-006); leer el prefijo del subject en `GET /repos/<org>/mibanco-challenge-api-py/actions/oidc/customization/sub` —no deducirlo (R-021)— y aplicar el Terraform con la entrada en `additional_consumers` (D-045); y escribir las cinco `vars` y los tres `secrets`, con el `client_id` de la identidad nueva, no el del consumidor de Node. | Usuario |
+| P-016 | Dar de alta el segundo consumidor, `mibanco-challenge-api-py`, en GitHub y en Azure. El codigo esta escrito y probado en local —ruff, mypy estricto, 18 pruebas, 96,49 % de cobertura, imagen construida y arrancada como UID 1001 con `/health` en 200—, y el framework ya acepta `runtime: python`, pero **nada de eso esta publicado**. Faltan, en este orden: ~~mover `v1`~~ **hecho** el 2026-12-23 (`v1` → `v1.9.0`, commit `c8dc200`), que era el paso bloqueante: sin el, el job `CI` del nuevo repositorio fallaba con `runtime 'python' no soportado`; crear el repositorio **publico**, que es lo que hace que el Environment con revisor obligatorio funcione (R-006); leer el prefijo del subject en `GET /repos/<org>/mibanco-challenge-api-py/actions/oidc/customization/sub` —no deducirlo (R-021)— y aplicar el Terraform con la entrada en `additional_consumers` (D-045); y escribir las cinco `vars` y los tres `secrets`, con el `client_id` de la identidad nueva, no el del consumidor de Node. | Usuario |
 
 P-001, P-002 y P-003 se resolvieron por la vía automatizada de [`terraform/`](terraform/README.md); el
 camino manual equivalente, paso a paso, sigue en [`docs/azure-setup.md`](docs/azure-setup.md), que es el
