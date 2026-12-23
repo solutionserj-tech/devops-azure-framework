@@ -85,6 +85,29 @@ on:
         type: string
         required: false
         default: ''
+      dast:
+        description: >-
+          Escaneo dinamico (DAST) con el baseline pasivo de OWASP ZAP contra la
+          imagen recien construida, antes de publicarla. Reutiliza
+          `smoke-container-port`, `smoke-health-path` y `smoke-env` para
+          levantarla. Desactivado por defecto: activarlo en un consumidor que ya
+          existe lo haria fallar de golpe, porque lo primero que ZAP encuentra en
+          cualquier servicio sin endurecer son cabeceras de seguridad ausentes.
+        type: boolean
+        required: false
+        default: false
+      zap-version:
+        description: Version fijada de la imagen de OWASP ZAP.
+        type: string
+        required: false
+        default: '2.17.1'
+      dast-spider-minutes:
+        description: >-
+          Minutos que ZAP dedica a recorrer la aplicacion antes de evaluar. El
+          baseline no ataca: solo observa el trafico que genera al navegar.
+        type: string
+        required: false
+        default: '1'
       scan-severity:
         description: Severidades que Trivy reporta sobre la imagen.
         type: string
@@ -379,12 +402,103 @@ jobs:
           cat reports/image-scan/trivy-image.txt
           echo "::endgroup::"
 
+      # DAST. Aqui y no despues del despliegue a proposito: en este punto la imagen
+      # todavia no se ha publicado, asi que un hallazgo puede impedir que salga. Un
+      # escaneo contra el servicio ya desplegado solo avisaria de algo que ya esta
+      # vivo. El informe se escribe en reports/image-scan/ para que lo recoja el gate
+      # que ya hay y el artefacto que ya se publica: ni gate ni artefacto nuevos.
+      - name: Escaneo dinamico (DAST)
+        id: dast
+        if: inputs.dast
+        shell: bash
+        env:
+          IMAGE_REF: ${{ steps.vars.outputs.image-ref }}
+          CPORT: ${{ inputs.smoke-container-port }}
+          HEALTH_PATH: ${{ inputs.smoke-health-path }}
+          SMOKE_ENV: ${{ inputs.smoke-env }}
+          RETRIES: ${{ inputs.smoke-retries }}
+          ZAP_VERSION: ${{ inputs.zap-version }}
+          SPIDER_MINUTES: ${{ inputs.dast-spider-minutes }}
+        run: |
+          set -euo pipefail
+
+          net="dast-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          app="dast-app-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          out="reports/image-scan"
+          cleanup() {
+            docker rm -f "$app" >/dev/null 2>&1 || true
+            docker network rm "$net" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          # ZAP corre como uid 1000 y el workspace es de otro usuario: sin esto el
+          # contenedor no puede escribir su propio informe y el paso muere al final,
+          # despues de haber gastado el escaneo entero.
+          mkdir -p "$out"
+          chmod 777 "$out"
+
+          envargs=()
+          if [ -n "$SMOKE_ENV" ]; then
+            while IFS= read -r line; do
+              line="${line%$'\r'}"
+              if [ -z "${line// /}" ]; then continue; fi
+              case "$line" in \#*) continue ;; esac
+              if [ "${line%%=*}" = "$line" ]; then
+                echo "::error::smoke-env debe usar CLAVE=valor, recibido: ${line}"
+                exit 1
+              fi
+              envargs+=(-e "$line")
+            done <<< "$SMOKE_ENV"
+          fi
+
+          docker network create "$net" >/dev/null
+          docker run -d --name "$app" --network "$net" \
+            ${envargs[@]+"${envargs[@]}"} \
+            "$IMAGE_REF" >/dev/null
+
+          target="http://${app}:${CPORT}"
+          ready=0
+          for _ in $(seq 1 "$RETRIES"); do
+            if docker run --rm --network "$net" "ghcr.io/zaproxy/zaproxy:${ZAP_VERSION}" \
+                 curl -fsS -m 3 -o /dev/null "${target}${HEALTH_PATH}" >/dev/null 2>&1; then
+              ready=1; break
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' "$app" 2>/dev/null)" != "true" ]; then
+              echo "::error::El contenedor se detuvo antes del escaneo dinamico."
+              docker logs "$app" 2>&1 | tail -40 || true
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::La imagen no respondio en ${HEALTH_PATH}; no hay nada que escanear."
+            exit 1
+          fi
+
+          # -I para que ZAP no decida: sale con 0 pase lo que pase y el umbral lo
+          # aplica el gate, igual que Trivy, CodeQL y Gitleaks (D-016).
+          echo "::group::OWASP ZAP baseline contra ${target}"
+          docker run --rm --network "$net" \
+            -v "${PWD}/${out}:/zap/wrk:rw" \
+            "ghcr.io/zaproxy/zaproxy:${ZAP_VERSION}" \
+            zap-baseline.py -t "$target" -m "$SPIDER_MINUTES" -I \
+              -J dast-report.json -r dast-report.html || true
+          echo "::endgroup::"
+
+          # Fail-closed donde es barato: si el informe no existe, el control no se
+          # ejecuto, y la politica no lo tiene en required_controls porque es opcional.
+          if [ ! -s "${out}/dast-report.json" ]; then
+            echo "::error::DAST activado pero ZAP no dejo informe en ${out}/dast-report.json."
+            exit 1
+          fi
+          echo "Informe escrito: $(wc -c < "${out}/dast-report.json") bytes"
+
       - name: Gate de imagen
         id: gate
         uses: solutionserj-tech/devops-azure-framework/.github/actions/security-gate@v1
         with:
           reports-dir: reports
-          controls: image
+          controls: ${{ inputs.dast && 'image,dast' || 'image' }}
           exceptions-path: ${{ inputs.exceptions-path }}
           fail-build: ${{ inputs.fail-on-findings }}
           output-json: reports/image-scan/image-gate-report.json

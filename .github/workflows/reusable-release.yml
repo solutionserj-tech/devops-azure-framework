@@ -102,6 +102,23 @@ on:
         type: boolean
         required: false
         default: false
+      dast:
+        description: >-
+          Escaneo dinamico (DAST) con el baseline pasivo de OWASP ZAP contra la
+          imagen, antes de publicarla. Desactivado por defecto.
+        type: boolean
+        required: false
+        default: false
+      zap-version:
+        description: Version fijada de la imagen de OWASP ZAP.
+        type: string
+        required: false
+        default: '2.17.1'
+      dast-spider-minutes:
+        description: Minutos que ZAP dedica a recorrer la aplicacion antes de evaluar.
+        type: string
+        required: false
+        default: '1'
       smoke-container-port:
         type: string
         required: false
@@ -328,6 +345,9 @@ jobs:
       scan-severity: ${{ inputs.scan-severity }}
       fail-on-findings: ${{ inputs.fail-on-image-findings }}
       smoke-image: ${{ inputs.smoke-image }}
+      dast: ${{ inputs.dast }}
+      zap-version: ${{ inputs.zap-version }}
+      dast-spider-minutes: ${{ inputs.dast-spider-minutes }}
       smoke-container-port: ${{ inputs.smoke-container-port }}
       smoke-host-port: ${{ inputs.smoke-host-port }}
       smoke-health-path: ${{ inputs.health-path }}

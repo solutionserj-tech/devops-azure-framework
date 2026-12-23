@@ -1,0 +1,26 @@
+{
+  "@programName": "ZAP",
+  "@version": "2.17.1",
+  "site": [
+    {
+      "@name": "http://dast-app:8080",
+      "@host": "dast-app",
+      "@port": "8080",
+      "@ssl": "false",
+      "alerts": [
+        {
+          "pluginid": "40018",
+          "alertRef": "40018",
+          "alert": "SQL Injection",
+          "name": "SQL Injection",
+          "riskcode": "3",
+          "confidence": "2",
+          "riskdesc": "High (Medium)",
+          "cweid": "89",
+          "count": "1",
+          "instances": [{ "uri": "http://dast-app:8080/items?id=1", "method": "GET" }]
+        }
+      ]
+    }
+  ]
+}

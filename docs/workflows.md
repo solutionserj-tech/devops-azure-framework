@@ -215,6 +215,9 @@ imagen. No publica nada. El tar viaja como artefacto para que la publicación no
 | `scan-severity` | string | no | `CRITICAL,HIGH` | Severidades que evalúa el gate de imagen. |
 | `ignore-unfixed` | boolean | no | `true` | Omitir sin fix. |
 | `fail-on-findings` | boolean | no | `true` | Bloquear publicación ante hallazgos. |
+| `dast` | boolean | no | `false` | Escaneo dinámico con el baseline pasivo de OWASP ZAP contra la imagen, **antes** de publicarla. |
+| `zap-version` | string | no | `2.17.1` | Versión fijada de la imagen de ZAP; vigilada por `check-tool-pins.py`. |
+| `dast-spider-minutes` | string | no | `1` | Minutos que ZAP dedica a recorrer la aplicación antes de evaluar. |
 | `artifact-name` | string | no | `container-image` | Artefacto con el tar + metadatos. |
 | `artifact-retention-days` | number | no | `5` | Retención del artefacto. |
 | `runs-on` / `timeout-minutes` | string/number | no | `ubuntu-latest` / `25` | |
@@ -228,6 +231,42 @@ imagen. No publica nada. El tar viaja como artefacto para que la publicación no
 | `findings-count` | Hallazgos por encima del umbral. |
 
 Secrets: ninguno. Permissions: `contents: read`.
+
+### DAST
+
+Con `dast: true` se levanta la imagen en una red de Docker propia y se ejecuta el **baseline pasivo**
+de OWASP ZAP contra ella. Reutiliza `smoke-container-port`, `smoke-health-path`, `smoke-retries` y
+`smoke-env` para arrancarla: no hay inputs nuevos de arranque.
+
+```yaml
+dast: true
+smoke-container-port: '8080'
+smoke-health-path: /health
+```
+
+Tres decisiones que conviene conocer antes de activarlo:
+
+**Corre aquí y no después del despliegue.** En este punto la imagen todavía no se ha publicado, así
+que un hallazgo puede impedir que salga. Un escaneo contra el servicio ya desplegado solo avisaría de
+algo que ya está vivo.
+
+**ZAP no decide.** Se ejecuta con `-I`, así que sale con 0 pase lo que pase; el umbral lo aplica el
+gate, igual que con Trivy, CodeQL y Gitleaks. El informe se escribe en `reports/image-scan/` para que
+lo recojan el gate y el artefacto que ya existen — ni gate ni artefacto nuevos.
+
+**El umbral de `dast` es `low`, y el número sale de medirlo.** ZAP clasifica por `riskcode` —3 High,
+2 Medium, 1 Low, 0 Informational— y **no tiene Critical**. Ejecutado el baseline contra la imagen real
+del consumidor de Python (ZAP 2.17.1, 2026-12-23), los tres hallazgos fueron riskcode **1, 1 y 0**:
+`X-Content-Type-Options` ausente, `Cross-Origin-Resource-Policy` ausente y contenido cacheable. **Ni
+un solo Medium.** Con el umbral en `medium` el gate habría pasado con los tres delante. A cambio, en
+una aplicación más grande `low` será ruidoso: para eso están las excepciones con caducidad.
+
+Está **desactivado por defecto** justamente por eso: activarlo en un consumidor que ya existe lo hace
+fallar de golpe, porque lo primero que ZAP encuentra en cualquier servicio sin endurecer son las
+cabeceras de seguridad que le faltan. Eso no es un falso positivo; es trabajo pendiente.
+
+Lo que este control **no** hace: no prueba autenticación, inyección, lógica de negocio ni límites de
+tasa, porque el baseline es pasivo. No es un pentest.
 
 ---
 

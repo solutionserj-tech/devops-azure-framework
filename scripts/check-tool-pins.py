@@ -56,6 +56,12 @@ TOOLS = [
         ('.github/workflows/framework-checks.yml',
          r"CHECKOV_VERSION: '([0-9]+\.[0-9]+\.[0-9]+)'"),
     ]),
+    ('zaproxy', 'zaproxy/zaproxy', [
+        ('.github/workflows/reusable-docker-build.yml',
+         r"zap-version:\n\s+description:[^\n]*\n\s+type: string\n\s+required: false\n\s+default: '([0-9]+\.[0-9]+\.[0-9]+)'"),
+        ('.github/workflows/reusable-release.yml',
+         r"zap-version:\n\s+description:[^\n]*\n\s+type: string\n\s+required: false\n\s+default: '([0-9]+\.[0-9]+\.[0-9]+)'"),
+    ]),
     ('kubectl', 'kubernetes/kubernetes', [
         ('.github/workflows/reusable-aks-deploy.yml',
          r"default: v([0-9]+\.[0-9]+\.[0-9]+)"),

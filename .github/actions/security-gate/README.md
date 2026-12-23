@@ -35,7 +35,7 @@ La severidad de SAST se deriva de `properties["security-severity"]` del SARIF
 | `reports-dir` | `reports` | Directorio con los artefactos descargados. |
 | `policy-path` | `''` | Vacío usa la política del framework. |
 | `exceptions-path` | `.security/exceptions.yml` | Excepciones del consumidor; opcional. |
-| `controls` | `''` | Controles a evaluar (`sast,sca,secrets,image`). Vacío evalúa todos y acota también `required_controls`. |
+| `controls` | `''` | Controles a evaluar (`sast,sca,secrets,image,dast`). Vacío evalúa todos y acota también `required_controls`. |
 | `fail-on` | `''` | Sobreescribe el umbral de todos los controles. |
 | `fail-build` | `true` | Salir con código 1 ante bloqueantes. |
 

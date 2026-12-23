@@ -22,7 +22,7 @@ inputs:
     default: .security/exceptions.yml
   controls:
     description: >-
-      Controles a evaluar, separados por coma (sast, sca, secrets, image).
+      Controles a evaluar, separados por coma (sast, sca, secrets, image, dast).
       Vacio evalua todos. Acota tambien `required_controls` de la politica.
     required: false
     default: ''
