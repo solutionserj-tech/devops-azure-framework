@@ -18,7 +18,7 @@ const POLICY = {
   version: 1,
   metadata: { name: 'baseline-devsecops' },
   severity_order: ['unknown', 'low', 'medium', 'high', 'critical'],
-  fail_on: { secrets: 'any', sast: 'high', sca: 'high', image: 'high' },
+  fail_on: { secrets: 'any', sast: 'high', sca: 'high', image: 'high', dast: 'low' },
   required_controls: ['sast', 'sca', 'secrets'],
   exceptions: {
     max_age_days: 90,
@@ -205,4 +205,83 @@ test('CONTROLS con un valor desconocido es un error de configuracion', () => {
   const { status, report } = runGate({ fixture: 'clean', controls: 'inexistente' });
   assert.equal(status, 1);
   assert.match(report.configErrors.join(' '), /control desconocido/);
+});
+
+test('DAST: con umbral low bloquean los riskcode 1 y el 0 informativo no', () => {
+  // La fixture es la salida REAL de ZAP 2.17.1 contra la imagen del consumidor de
+  // Python: tres alertas con riskcode 1, 1 y 0. No hay ningun Medium, que es
+  // justamente el motivo de que el umbral de este control sea `low`.
+  const { status, report } = runGate({
+    fixture: 'dast',
+    controls: 'dast',
+    policy: { ...POLICY, required_controls: ['dast'] },
+  });
+  assert.equal(status, 1);
+  assert.equal(report.byControl.dast.threshold, 'low');
+  assert.equal(report.byControl.dast.total, 3);
+  assert.equal(report.byControl.dast.blocking, 2);
+});
+
+test('DAST: con umbral medium ese mismo informe habria pasado: el verde vacio de R-022', () => {
+  const { status, report } = runGate({
+    fixture: 'dast',
+    controls: 'dast',
+    policy: { ...POLICY, fail_on: { ...POLICY.fail_on, dast: 'medium' }, required_controls: ['dast'] },
+  });
+  assert.equal(status, 0);
+  assert.equal(report.byControl.dast.total, 3);
+  assert.equal(report.byControl.dast.blocking, 0);
+});
+
+test('DAST: riskcode 3 se normaliza a high y bloquea con cualquier umbral util', () => {
+  const { status, report } = runGate({
+    fixture: 'dast-high',
+    controls: 'dast',
+    policy: { ...POLICY, fail_on: { ...POLICY.fail_on, dast: 'high' }, required_controls: ['dast'] },
+  });
+  assert.equal(status, 1);
+  assert.equal(report.byControl.dast.blocking, 1);
+  assert.equal(report.blockingFindings[0].severity, 'high');
+  assert.equal(report.blockingFindings[0].identifier, '40018');
+  assert.equal(report.blockingFindings[0].control, 'dast');
+});
+
+test('DAST: una excepcion vigente por pluginid suprime su alerta y deja las demas', () => {
+  const { status, report } = runGate({
+    fixture: 'dast',
+    controls: 'dast',
+    policy: { ...POLICY, required_controls: ['dast'] },
+    exceptions: {
+      version: 1,
+      exceptions: [
+        {
+          id: 'EXC-DAST-1',
+          control: 'dast',
+          identifier: '10021',
+          justification: 'cabecera pendiente de anadir en el middleware; la API no sirve HTML ni descargas',
+          owner: '@equipo',
+          created: '2026-12-20',
+          expires: '2027-01-15',
+        },
+      ],
+    },
+    today: '2026-12-23',
+  });
+  // Quedan dos hallazgos riskcode 1: suprimir uno NO deja el gate en verde, y esa
+  // es la gracia. Una excepcion tapa lo que nombra, no el control entero.
+  assert.equal(status, 1);
+  assert.equal(report.byControl.dast.suppressed, 1);
+  assert.equal(report.byControl.dast.blocking, 1);
+  assert.equal(report.suppressedFindings[0].identifier, '10021');
+});
+
+test('DAST: un informe con otra forma es error de configuracion, no cero hallazgos', () => {
+  const { status, report } = runGate({
+    fixture: 'dast-roto',
+    controls: 'dast',
+    policy: { ...POLICY, required_controls: ['dast'] },
+  });
+  assert.equal(status, 1);
+  assert.match(report.configErrors.join(' '), /No se reconoce el formato/);
+  assert.equal(report.byControl.dast.total, 0);
 });

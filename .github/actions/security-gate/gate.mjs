@@ -33,7 +33,7 @@ const exceptionsDoc = env.EXCEPTIONS_JSON ? JSON.parse(env.EXCEPTIONS_JSON) : { 
 const configErrors = [];
 
 const SEVERITY_ORDER = policy.severity_order || ['unknown', 'low', 'medium', 'high', 'critical'];
-const ALL_CONTROLS = ['sast', 'sca', 'secrets', 'image'];
+const ALL_CONTROLS = ['sast', 'sca', 'secrets', 'image', 'dast'];
 
 /**
  * Un run puede evaluar solo una parte de los controles: el gate de imagen en
@@ -173,6 +173,53 @@ function fromGitleaks(path) {
   }));
 }
 
+/**
+ * OWASP ZAP (informe JSON tradicional, `zap-baseline.py -J`).
+ *
+ * ZAP no usa la escala de severidades del resto: clasifica por `riskcode`, donde
+ * 3 es High, 2 Medium, 1 Low y 0 Informational. No existe Critical, asi que un
+ * umbral `critical` para este control no bloquearia nunca nada.
+ *
+ * A diferencia de los otros normalizadores, este NO devuelve [] cuando no
+ * reconoce el fichero: un JSON valido con otra forma se registra como error de
+ * configuracion. La razon es UNI-14 de `docs/pruebas.md`: el fail-closed cubre
+ * el informe que falta, no el informe que no se sabe leer, y un parser mudo
+ * convierte un cambio de formato en cero hallazgos y un gate en verde. Los otros
+ * tres normalizadores siguen teniendo ese hueco; este no lo repite.
+ */
+function fromZap(path) {
+  const doc = readJson(path);
+  if (!doc) return [];
+  if (!Array.isArray(doc.site)) {
+    configErrors.push(
+      `No se reconoce el formato de ${path}: se esperaba un informe de ZAP con 'site' como lista. ` +
+        'Un control que no se sabe leer no es un control que paso.',
+    );
+    return [];
+  }
+
+  const bySeverity = { 3: 'high', 2: 'medium', 1: 'low', 0: 'unknown' };
+  const findings = [];
+
+  for (const site of doc.site) {
+    for (const alert of site.alerts || []) {
+      const instances = alert.instances || [];
+      findings.push({
+        control: 'dast',
+        tool: `zap${doc['@version'] ? ` ${doc['@version']}` : ''}`,
+        identifier: alert.pluginid || alert.alertRef || 'zap-alert',
+        severity: bySeverity[Number(alert.riskcode)] || 'unknown',
+        title: alert.alert || alert.name || 'alerta sin nombre',
+        scope: site['@name'] || '',
+        location: instances[0]?.uri || site['@name'] || '',
+        instances: instances.length || Number(alert.count) || 0,
+        cwe: alert.cweid && alert.cweid !== '-1' ? `CWE-${alert.cweid}` : '',
+      });
+    }
+  }
+  return findings;
+}
+
 const files = walk(REPORTS_DIR);
 const findings = [];
 const controlsSeen = new Set();
@@ -188,6 +235,9 @@ for (const file of files) {
   } else if (name === 'trivy-image.json') {
     controlsSeen.add('image');
     findings.push(...fromTrivy(file, 'image'));
+  } else if (name === 'dast-report.json') {
+    controlsSeen.add('dast');
+    findings.push(...fromZap(file));
   } else if (name.endsWith('.sarif') && !name.startsWith('trivy-')) {
     controlsSeen.add('sast');
     findings.push(...fromSarif(file));

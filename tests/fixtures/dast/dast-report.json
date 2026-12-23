@@ -1,0 +1,169 @@
+{
+  "@programName": "ZAP",
+  "@version": "2.17.1",
+  "@generated": "Wed, 23 Dec 2026 20:53:18",
+  "created": "2026-12-23T20:53:18.433775637Z",
+  "insights": [
+    {
+      "level": "Info",
+      "reason": "Informational",
+      "site": "http://dast-app:8080",
+      "key": "insight.code.2xx",
+      "description": "Percentage of responses with status code 2xx",
+      "statistic": "50"
+    },
+    {
+      "level": "Info",
+      "reason": "Informational",
+      "site": "http://dast-app:8080",
+      "key": "insight.code.4xx",
+      "description": "Percentage of responses with status code 4xx",
+      "statistic": "50"
+    },
+    {
+      "level": "Info",
+      "reason": "Informational",
+      "site": "http://dast-app:8080",
+      "key": "insight.endpoint.ctype.application/json",
+      "description": "Percentage of endpoints with content type application/json",
+      "statistic": "100"
+    },
+    {
+      "level": "Info",
+      "reason": "Informational",
+      "site": "http://dast-app:8080",
+      "key": "insight.endpoint.method.GET",
+      "description": "Percentage of endpoints with method GET",
+      "statistic": "100"
+    },
+    {
+      "level": "Info",
+      "reason": "Informational",
+      "site": "http://dast-app:8080",
+      "key": "insight.endpoint.total",
+      "description": "Count of total endpoints",
+      "statistic": "2"
+    }
+  ],
+  "site": [
+    {
+      "@name": "http://dast-app:8080",
+      "@host": "dast-app",
+      "@port": "8080",
+      "@ssl": "false",
+      "alerts": [
+        {
+          "pluginid": "90004",
+          "alertRef": "90004-1",
+          "alert": "Cross-Origin-Resource-Policy Header Missing or Invalid",
+          "name": "Cross-Origin-Resource-Policy Header Missing or Invalid",
+          "riskcode": "1",
+          "confidence": "2",
+          "riskdesc": "Low (Medium)",
+          "desc": "(recortado para la fixture)",
+          "instances": [
+            {
+              "id": "2",
+              "uri": "http://dast-app:8080",
+              "nodeName": "http://dast-app:8080",
+              "method": "GET",
+              "param": "Cross-Origin-Resource-Policy",
+              "attack": "",
+              "evidence": "",
+              "otherinfo": ""
+            }
+          ],
+          "count": "1",
+          "systemic": false,
+          "solution": "(recortado para la fixture)",
+          "otherinfo": "(recortado para la fixture)",
+          "reference": "(recortado para la fixture)",
+          "cweid": "693",
+          "wascid": "14",
+          "sourceid": "1"
+        },
+        {
+          "pluginid": "10021",
+          "alertRef": "10021",
+          "alert": "X-Content-Type-Options Header Missing",
+          "name": "X-Content-Type-Options Header Missing",
+          "riskcode": "1",
+          "confidence": "2",
+          "riskdesc": "Low (Medium)",
+          "desc": "(recortado para la fixture)",
+          "instances": [
+            {
+              "id": "0",
+              "uri": "http://dast-app:8080",
+              "nodeName": "http://dast-app:8080",
+              "method": "GET",
+              "param": "x-content-type-options",
+              "attack": "",
+              "evidence": "",
+              "otherinfo": "(recortado)"
+            }
+          ],
+          "count": "1",
+          "systemic": false,
+          "solution": "(recortado para la fixture)",
+          "otherinfo": "(recortado para la fixture)",
+          "reference": "(recortado para la fixture)",
+          "cweid": "693",
+          "wascid": "15",
+          "sourceid": "1"
+        },
+        {
+          "pluginid": "10049",
+          "alertRef": "10049-3",
+          "alert": "Storable and Cacheable Content",
+          "name": "Storable and Cacheable Content",
+          "riskcode": "0",
+          "confidence": "2",
+          "riskdesc": "Informational (Medium)",
+          "desc": "(recortado para la fixture)",
+          "instances": [
+            {
+              "id": "1",
+              "uri": "http://dast-app:8080",
+              "nodeName": "http://dast-app:8080",
+              "method": "GET",
+              "param": "",
+              "attack": "",
+              "evidence": "",
+              "otherinfo": "(recortado)"
+            },
+            {
+              "id": "7",
+              "uri": "http://dast-app:8080/robots.txt",
+              "nodeName": "http://dast-app:8080/robots.txt",
+              "method": "GET",
+              "param": "",
+              "attack": "",
+              "evidence": "",
+              "otherinfo": "(recortado)"
+            },
+            {
+              "id": "6",
+              "uri": "http://dast-app:8080/sitemap.xml",
+              "nodeName": "http://dast-app:8080/sitemap.xml",
+              "method": "GET",
+              "param": "",
+              "attack": "",
+              "evidence": "",
+              "otherinfo": "(recortado)"
+            }
+          ],
+          "count": "3",
+          "systemic": false,
+          "solution": "(recortado para la fixture)",
+          "otherinfo": "(recortado para la fixture)",
+          "reference": "(recortado para la fixture)",
+          "cweid": "524",
+          "wascid": "13",
+          "sourceid": "1"
+        }
+      ]
+    }
+  ],
+  "sequences": []
+}

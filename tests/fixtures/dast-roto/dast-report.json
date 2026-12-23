@@ -1,0 +1,7 @@
+{
+  "version": "3.0",
+  "scanner": "una herramienta que cambio de formato",
+  "results": [
+    { "id": "CSP-MISSING", "level": "high", "url": "http://dast-app:8080/" }
+  ]
+}
