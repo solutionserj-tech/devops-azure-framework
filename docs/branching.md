@@ -33,6 +33,13 @@ Commits en formato Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`, `ci
 > **Qué está publicado ahora** se registra en [`DECISIONS.md`](../DECISIONS.md#versión-publicada), no
 > aquí: leer el historial de `main` no lo dice, porque mergear no entrega nada hasta que se mueve `v1`.
 
+**Si hace falta mover el tag no hay que acordarse de mirarlo.** El job `actionlint + contratos` de
+`framework-checks.yml` compara `v1` con la rama en lo que un consumidor invoca —`reusable-*.yml`,
+`.github/actions/` y `policies/`; no el directorio `workflows/` entero, donde vive también la CI propia—
+y deja el resultado en el resumen del run. Avisa,
+pero **no falla**: el orden correcto es mergear primero y mover el tag después, así que un rojo ahí
+bloquearía el flujo normal en vez de ayudar.
+
 ### Qué fija realmente un SHA, y qué no
 
 Fijar `@<sha>` en lugar de `@v1` fija **los workflows reusables, no las composite actions**. Dentro de
