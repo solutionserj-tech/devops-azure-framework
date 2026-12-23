@@ -37,9 +37,10 @@ Checkout, setup del runtime, instalación, lint, build, pruebas unitarias e inte
 
 | Input | Tipo | Req. | Default | Descripción |
 | --- | --- | --- | --- | --- |
-| `runtime` | string | no | `node` | Runtime del proyecto. v1 solo soporta `node`. |
-| `runtime-version` | string | no | `22` | Versión del runtime. |
+| `runtime` | string | no | `node` | Runtime del proyecto: `node` o `python`. Decide el composite de setup y el formato de cobertura esperado. |
+| `runtime-version` | string | no | `22` | Versión del runtime. Con `python`, algo como `3.12`. |
 | `working-directory` | string | no | `.` | Raíz del proyecto dentro del repo. |
+| `cache-dependency-path` | string | no | `''` | Fichero de dependencias usado como clave de caché. Necesario con `python` si `requirements.txt` no está en la raíz. |
 | `install-command` | string | no | `npm ci` | Instalación determinista de dependencias. |
 | `lint-command` | string | no | `npm run lint` | Lint/estilo. Vacío = omitir. |
 | `build-command` | string | no | `npm run build` | Compilación. Vacío = omitir. |
@@ -49,7 +50,7 @@ Checkout, setup del runtime, instalación, lint, build, pruebas unitarias e inte
 | `coverage-command` | string | no | `npm run test:coverage` | Genera el reporte de cobertura; solo corre si `min-coverage > 0`. |
 | `upload-coverage` | boolean | no | `true` | Publicar `coverage/` como artefacto. |
 | `min-coverage` | number | no | `0` | Umbral de líneas %. `0` desactiva la verificación. |
-| `coverage-path` | string | no | `coverage/coverage-summary.json` | Resumen de cobertura relativo a `working-directory`. |
+| `coverage-path` | string | no | `coverage/coverage-summary.json` | Resumen de cobertura relativo a `working-directory`. Se aceptan dos formatos: `total.lines.pct` (Istanbul) y `totals.percent_covered` (coverage.py). Cualquier otro para el job con un mensaje que lo dice. |
 | `runs-on` | string | no | `ubuntu-latest` | Runner. |
 | `timeout-minutes` | number | no | `15` | Timeout del job. |
 
@@ -60,6 +61,31 @@ Checkout, setup del runtime, instalación, lint, build, pruebas unitarias e inte
 | `coverage-pct` | Porcentaje de líneas cubiertas. |
 
 Secrets: ninguno. Permissions: `contents: read`.
+
+### Elegir runtime
+
+`runtime` solo decide **dos** cosas: qué composite de setup se ejecuta y qué formato de cobertura se
+espera. Las seis etapas —lint, typecheck, build, unit, integration, coverage— son comandos que aporta
+el consumidor, así que no dependen de esa elección.
+
+Un proyecto Python con pip se configura así:
+
+```yaml
+runtime: python
+runtime-version: '3.12'
+install-command: 'pip install -r requirements.txt -r requirements-dev.txt'
+lint-command: 'ruff check . && ruff format --check .'
+typecheck-command: 'mypy src'
+build-command: 'python -m compileall -q src'
+test-unit-command: 'pytest tests/unit -q'
+test-integration-command: 'pytest tests/integration -q'
+coverage-command: 'pytest --cov=src --cov-report=json:coverage/coverage.json tests'
+coverage-path: 'coverage/coverage.json'
+```
+
+Python no tiene etapa de compilación, pero `compileall` no es relleno: recorre todos los módulos y
+falla ante un error de sintaxis en uno que ninguna prueba importe. Dejar `build-command` vacío también
+es válido y omite el paso.
 
 ---
 
@@ -323,6 +349,12 @@ Inputs: unión de los inputs de `reusable-ci.yml`, `reusable-docker-build.yml`,
 | --- | --- | --- | --- | --- |
 | `skip-ci` | boolean | no | `false` | Omitir la reconstrucción/pruebas (solo para re-despliegues). |
 
+> **Los inputs de CI se reenvían de verdad.** Hasta ahora este workflow solo pasaba cuatro
+> (`runtime-version`, `working-directory`, `typecheck-command`, `min-coverage`), así que en `main` la
+> etapa de CI ignoraba el runtime y los comandos del consumidor y ejecutaba los defaults de npm. Ahora
+> reenvía también `runtime`, `cache-dependency-path` y los seis comandos. Los defaults son idénticos a
+> los de `reusable-ci.yml`, de modo que el cambio no altera a quien ya lo invocaba.
+
 Secrets: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`.
 
 | Output | Descripción |
@@ -339,6 +371,7 @@ Permissions del job llamador: `contents: read`, `id-token: write`, `actions: rea
 | Acción | Responsabilidad | Inputs principales | Outputs |
 | --- | --- | --- | --- |
 | `actions/setup-node` | Setup de Node con caché npm e instalación determinista. | `node-version`, `working-directory`, `install-command`, `cache` | `cache-hit`, `node-version` |
+| `actions/setup-python` | Setup de Python con caché pip e instalación de dependencias. Gemela de la anterior: mismo contrato, otro runtime. | `python-version`, `working-directory`, `install-command`, `cache`, `cache-dependency-path` | `cache-hit`, `python-version` |
 | `actions/setup-trivy` | Instala una versión fijada de Trivy verificando su checksum SHA-256. | `version`, `install-dir` | `version` |
 | `actions/docker-build` | Buildx + build multistage + export a tar OCI + metadatos. | `context`, `dockerfile`, `image-ref`, `build-args`, `platforms`, `output-tar` | `image-ref`, `tar-path`, `local-digest` |
 | `actions/kubectl-setup` | Instala kubectl fijado y configura contexto/namespace de AKS. | `kubectl-version`, `aks-cluster`, `resource-group`, `namespace` | `context-name` |

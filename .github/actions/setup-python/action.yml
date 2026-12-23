@@ -1,0 +1,69 @@
+name: Setup Python
+description: >-
+  Configura Python con cache de pip e instala dependencias. Gemela de
+  setup-node: mismo contrato, mismos nombres de input, otro runtime. Existe para
+  que reusable-ci.yml pueda elegir runtime sin que el resto del workflow sepa
+  cual se eligio.
+
+inputs:
+  python-version:
+    description: Version de Python a instalar.
+    required: false
+    default: '3.12'
+  working-directory:
+    description: Directorio raiz del proyecto dentro del repositorio.
+    required: false
+    default: '.'
+  install-command:
+    description: Comando de instalacion. Vacio omite la instalacion.
+    required: false
+    default: 'pip install -r requirements.txt'
+  cache:
+    description: >-
+      Gestor de paquetes para la cache de setup-python (pip, pipenv, poetry) o
+      vacio para desactivarla.
+    required: false
+    default: 'pip'
+  cache-dependency-path:
+    description: >-
+      Ruta al fichero de dependencias usado como clave de cache. Vacio usa la
+      deteccion por defecto. Con `cache: pip` hace falta indicarlo cuando el
+      proyecto no tiene requirements.txt en la raiz, o setup-python falla.
+    required: false
+    default: ''
+
+outputs:
+  cache-hit:
+    description: "Vale 'true' si la cache de dependencias se restauro completa."
+    value: ${{ steps.setup.outputs.cache-hit }}
+  python-version:
+    description: Version de Python efectivamente instalada.
+    value: ${{ steps.setup.outputs.python-version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Python ${{ inputs.python-version }}
+      id: setup
+      uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}
+
+    # pip instala en el Python del runner sin entorno virtual a proposito: el
+    # job es efimero y un venv solo anade una capa que hay que activar en cada
+    # `run:`. Lo que si importa es que la version este fijada en el fichero de
+    # dependencias; de eso responde el consumidor, no esta action.
+    - name: Instalar dependencias
+      if: inputs.install-command != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        CMD: ${{ inputs.install-command }}
+      run: |
+        set -euo pipefail
+        echo "::group::$CMD"
+        python -m pip install --upgrade pip --quiet
+        bash -c "$CMD"
+        echo "::endgroup::"

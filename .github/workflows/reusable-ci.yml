@@ -8,7 +8,11 @@ on:
   workflow_call:
     inputs:
       runtime:
-        description: 'Runtime del proyecto. v1 solo soporta "node".'
+        description: >-
+          Runtime del proyecto: "node" o "python". Decide que composite de setup
+          se usa y que formato de reporte de cobertura se espera. El resto de
+          etapas son comandos que aporta el consumidor, asi que no dependen de
+          esta eleccion.
         type: string
         required: false
         default: node
@@ -22,6 +26,14 @@ on:
         type: string
         required: false
         default: '.'
+      cache-dependency-path:
+        description: >-
+          Fichero de dependencias que sirve de clave de cache. Vacio usa la
+          deteccion por defecto del setup. Hace falta con runtime python cuando
+          `requirements.txt` no esta en la raiz del repositorio.
+        type: string
+        required: false
+        default: ''
       install-command:
         description: Comando de instalacion determinista. Vacio omite el paso.
         type: string
@@ -119,10 +131,13 @@ jobs:
           RUNTIME: ${{ inputs.runtime }}
         run: |
           set -euo pipefail
-          if [ "$RUNTIME" != "node" ]; then
-            echo "::error::runtime '$RUNTIME' no soportado por reusable-ci.yml v1. Solo 'node'."
-            exit 1
-          fi
+          case "$RUNTIME" in
+            node|python) echo "Runtime: $RUNTIME" ;;
+            *)
+              echo "::error::runtime '$RUNTIME' no soportado. Valores validos: node, python."
+              exit 1
+              ;;
+          esac
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -130,12 +145,25 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      # Un paso por runtime y no uno generico: cada composite tiene su propia
+      # cache y su propio formato de version, y `uses:` no admite expresiones,
+      # asi que no hay forma de elegir la action en tiempo de ejecucion.
       - name: Setup Node y dependencias
+        if: inputs.runtime == 'node'
         uses: solutionserj-tech/devops-azure-framework/.github/actions/setup-node@v1
         with:
           node-version: ${{ inputs.runtime-version }}
           working-directory: ${{ inputs.working-directory }}
           install-command: ${{ inputs.install-command }}
+
+      - name: Setup Python y dependencias
+        if: inputs.runtime == 'python'
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/setup-python@v1
+        with:
+          python-version: ${{ inputs.runtime-version }}
+          working-directory: ${{ inputs.working-directory }}
+          install-command: ${{ inputs.install-command }}
+          cache-dependency-path: ${{ inputs.cache-dependency-path }}
 
       # Las etapas usan continue-on-error para que un unico run muestre el
       # resultado de todas ellas; el paso "result" decide el exito del job.
@@ -230,8 +258,24 @@ jobs:
             exit 1
           fi
 
-          pct=$(COVERAGE_PATH="$COVERAGE_PATH" node -e \
-            'const fs=require("node:fs");const s=JSON.parse(fs.readFileSync(process.env.COVERAGE_PATH,"utf8"));process.stdout.write(String(s.total.lines.pct))')
+          # Dos formatos, segun quien lo genere:
+          #   node   -> coverage-summary.json de Istanbul: total.lines.pct
+          #   python -> coverage.py / pytest-cov:          totals.percent_covered
+          # Si no es ninguno de los dos se para aqui con un mensaje que lo dice.
+          # Antes se leia `s.total.lines.pct` a pelo y una forma inesperada
+          # reventaba con un TypeError que no explicaba nada.
+          pct=$(COVERAGE_PATH="$COVERAGE_PATH" node -e '
+            const fs = require("node:fs");
+            const s = JSON.parse(fs.readFileSync(process.env.COVERAGE_PATH, "utf8"));
+            const pct = s?.total?.lines?.pct ?? s?.totals?.percent_covered;
+            if (typeof pct !== "number" || Number.isNaN(pct)) {
+              process.stderr.write(
+                "No se reconoce el formato del resumen de cobertura. Se esperaba " +
+                "total.lines.pct (Istanbul) o totals.percent_covered (coverage.py).\n");
+              process.exit(1);
+            }
+            process.stdout.write(String(pct));
+          ')
           echo "pct=$pct" >> "$GITHUB_OUTPUT"
           echo "Cobertura de lineas: ${pct}% (umbral ${MIN_COVERAGE}%)"
 
