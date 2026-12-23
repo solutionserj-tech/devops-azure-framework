@@ -31,3 +31,18 @@ variable "kubelet_principal_id" {
   description = "Id de objeto de la identidad con la que los nodos del cluster descargan imagenes."
   type        = string
 }
+
+variable "additional_pipeline_principal_ids" {
+  description = <<-EOT
+    Principals de pipelines adicionales que comparten este registro y este
+    cluster, indexados por una clave corta. Cada uno recibe los mismos tres roles
+    que el pipeline principal: AcrPush sobre el registro, Cluster User sobre el
+    cluster y RBAC Writer acotado al namespace.
+
+    La clave entra en el nombre de la entrada de la tabla y en la direccion del
+    estado. Vacio por defecto: mientras lo este, la tabla es exactamente la de
+    antes.
+  EOT
+  type        = map(string)
+  default     = {}
+}

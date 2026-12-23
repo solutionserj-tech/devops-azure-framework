@@ -109,6 +109,30 @@ Los módulos tampoco definen bloques `provider`: uno que lo hace deja de poder u
 `terraform output granted_roles` imprime los cuatro permisos con su ámbito, para revisar el
 mínimo privilegio sin abrir el portal.
 
+### Mas de un consumidor
+
+`additional_consumers` anade repositorios que comparten este registro y este
+cluster. Cada entrada crea **su propia identidad**: application, service
+principal y sus dos credenciales federadas, mas `AcrPush` sobre el registro,
+*Cluster User* sobre el cluster y *RBAC Writer* acotado al namespace.
+
+Hace falta una entrada por repositorio porque el `subject` del token lleva dentro
+el repositorio —y, en el formato inmutable, su ID numérico—: una credencial
+emitida para uno no sirve para otro, y el intercambio falla con `AADSTS700213`.
+
+Son **identidades separadas**, no credenciales extra sobre la misma aplicación.
+Compartir identidad daría a los dos repositorios exactamente los mismos permisos,
+de modo que comprometer uno sería comprometer los dos. Ampliar permisos por
+comodidad es justo lo que D-042 se niega a hacer.
+
+`AcrPull` del kubelet **no** se repite: es del clúster, no del repositorio.
+Asignarlo dos veces sobre el mismo principal y el mismo scope hace que Azure
+responda `RoleAssignmentExists`.
+
+Las claves de la tabla de roles que ya existía no cambian, así que las
+direcciones del estado de las cuatro asignaciones aplicadas siguen siendo las
+mismas: con `additional_consumers` vacío, el `plan` no propone nada.
+
 ### Las dos credenciales federadas no son redundancia
 
 `reusable-acr-publish.yml` corre **sin** `environment:` y su token lleva el subject de la rama.

@@ -51,6 +51,19 @@ module "github_oidc_identity" {
 # anteriores, y es la razon por la que las asignaciones de rol se componen desde
 # la raiz en vez de dentro de cada modulo. Un modulo que llama a otro deja de
 # poder sustituirse.
+# Identidades de los consumidores adicionales. Una instancia del MISMO modulo por
+# repositorio: no hay logica nueva, solo otra identidad con su propio par de
+# subjects. Con `additional_consumers` vacio no se crea nada.
+module "additional_consumer_identity" {
+  source   = "./modules/github_oidc_identity"
+  for_each = var.additional_consumers
+
+  github_org         = var.github_org
+  github_repository  = each.value.github_repository
+  deploy_environment = each.value.deploy_environment
+  subject_prefix     = each.value.github_subject_prefix
+}
+
 module "access_control" {
   source = "./modules/access_control"
 
@@ -59,4 +72,13 @@ module "access_control" {
   kubernetes_namespace  = var.aks_namespace
   pipeline_principal_id = module.github_oidc_identity.principal_id
   kubelet_principal_id  = module.kubernetes_cluster.kubelet_identity_principal_id
+
+  # Los consumidores adicionales reciben los tres roles del pipeline sobre el
+  # mismo registro, el mismo cluster y el mismo namespace. El cuarto rol
+  # -AcrPull del kubelet- NO se repite: es del cluster, no del repositorio, y
+  # asignarlo dos veces sobre el mismo principal y el mismo scope hace que Azure
+  # responda RoleAssignmentExists.
+  additional_pipeline_principal_ids = {
+    for key, identity in module.additional_consumer_identity : key => identity.principal_id
+  }
 }

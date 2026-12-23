@@ -130,6 +130,54 @@ variable "deploy_environment" {
   default     = "production"
 }
 
+variable "additional_consumers" {
+  description = <<-EOT
+    Consumidores adicionales que comparten este registro y este cluster. Cada
+    entrada crea su PROPIA identidad: application, service principal y dos
+    credenciales federadas, mas las tres asignaciones de rol del pipeline.
+
+    Hace falta una entrada por repositorio porque el `subject` del token de OIDC
+    lleva dentro el repositorio -y, en el formato inmutable, su ID numerico-: una
+    credencial emitida para un repositorio no sirve para otro, y el intercambio
+    falla con AADSTS700213.
+
+    Son identidades separadas y no credenciales extra sobre la misma aplicacion a
+    proposito. Compartir identidad daria a los dos repositorios exactamente los
+    mismos permisos, de modo que comprometer uno seria comprometer los dos; y
+    ampliar permisos por comodidad es justo lo que D-042 se niega a hacer.
+
+    La clave del mapa entra en los nombres de los recursos y en las direcciones
+    del estado: cambiarla destruye y recrea la identidad.
+
+    Vacio por defecto: mientras lo este, este bloque no crea ni cambia nada.
+
+    Ejemplo:
+      additional_consumers = {
+        py = {
+          github_repository     = "mibanco-challenge-api-py"
+          deploy_environment    = "development"
+          github_subject_prefix = "repo:org@123/repo@456"
+        }
+      }
+  EOT
+  type = map(object({
+    github_repository     = string
+    deploy_environment    = string
+    github_subject_prefix = optional(string, "")
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for c in var.additional_consumers : c.github_repository != ""])
+    error_message = "Cada consumidor adicional necesita github_repository."
+  }
+
+  validation {
+    condition     = alltrue([for c in var.additional_consumers : c.deploy_environment != ""])
+    error_message = "Cada consumidor adicional necesita deploy_environment: de el sale el subject de su segunda credencial federada."
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Transversal
 # ---------------------------------------------------------------------------
