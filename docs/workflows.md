@@ -407,9 +407,20 @@ lugar del `with:`:
       deployment-name: mibanco-api
 ```
 
-Medido sobre el consumidor de referencia: **de 36 inputs escritos a mano a 8**, y su `cd.yml` de 112
-líneas a 59. La configuración resultante es idéntica en las 58 claves, comprobada resolviendo las
-dos vías y comparándolas.
+Medido sobre los dos consumidores, no sobre uno:
+
+| Consumidor | Inputs a mano | `cd.yml` | Claves en el perfil |
+| --- | --- | --- | --- |
+| `mibanco-challenge-api` (Node) | 36 → **8** | 112 → **59** líneas | 29 |
+| `mibanco-challenge-api-py` (Python) | 44 → **8** | 117 → **64** líneas | 37 |
+
+Los dos acaban en 8 porque lo que queda no es un resto arbitrario, sino exactamente las coordenadas
+de despliegue. Que el perfil de Python sea más largo tampoco es casualidad: el framework no asume
+una cadena de herramientas de Python, así que ese consumidor declara los siete comandos que en Node
+salen por defecto. Esa diferencia mide cuánto del runtime de Python es de verdad del framework.
+
+En los dos casos la configuración resultante es **idéntica en las 58 claves**, comprobada
+resolviendo las dos vías y comparándolas clave a clave, no por inspección.
 
 El motivo no es la longitud. `workflow_call` solo comprueba tipo y obligatoriedad, nunca coherencia:
 un `replicas: 0`, un `health-path` sin barra inicial o un `cpu-request` mayor que el `cpu-limit`
