@@ -11,6 +11,7 @@
  *  - un check requerido por la proteccion de rama no existe o no corre en pull request
  *  - una composite usa una action de terceros que dependabot.yml no vigila
  *  - una misma action de terceros convive en dos versiones mayores distintas
+ *  - la especificacion del perfil y lo que el orquestador reenvia se separan
  */
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -331,6 +332,67 @@ for (const [repo, porMajor] of majors) {
     .join('; ');
   fail(repo, `convive en mas de un mayor: ${detalle}. Mergear el bump de un fichero y no el del `
     + 'otro deja el CI del framework probando con una version y el consumidor ejecutando otra');
+}
+
+// 8. La especificacion del perfil y lo que el orquestador reenvia no pueden separarse.
+//    El perfil declarativo (P-018) existe para que la forma de la aplicacion se pueda
+//    comprobar entera antes de construir nada. Eso solo se sostiene si la tabla SPEC de
+//    `resolve-profile` cubre exactamente los valores de forma que `reusable-release.yml`
+//    reenvia a sus etapas. Las dos listas se escriben a mano en ficheros distintos, asi
+//    que se separan solas: anadir un input a `reusable-aks-deploy.yml` y reenviarlo sin
+//    anadirlo a SPEC deja un valor que el perfil no puede expresar —y el consumidor
+//    migrado no tiene como darlo—; al reves, una clave de SPEC que nadie reenvia es una
+//    promesa del README que no llega a ninguna parte. Ninguna de las dos da error hoy.
+//    Es la misma clase de fallo que el invariante 2: dos sitios que tienen que coincidir
+//    y ningun mecanismo que lo exija.
+const RELEASE = join(WORKFLOW_DIR, 'reusable-release.yml');
+const SPEC_FILE = join(ACTIONS_DIR, 'resolve-profile', 'resolve.mjs');
+
+if (existsSync(RELEASE) && existsSync(SPEC_FILE)) {
+  const spec = readFileSync(SPEC_FILE, 'utf8');
+  // Las claves de SPEC: el segundo elemento de cada fila es el input que alimenta.
+  const specKeys = new Set(
+    [...spec.matchAll(/^\s*\['[a-z0-9.-]+',\s*'([a-z0-9-]+)',/gm)].map((m) => m[1]),
+  );
+  // Los inputs de invocacion, que por diseno NO estan en el perfil.
+  const invocationBlock = spec.match(/const INVOCATION_ONLY = \[([\s\S]*?)\];/);
+  const invocation = new Set(
+    invocationBlock ? [...invocationBlock[1].matchAll(/'([a-z0-9-]+)'/g)].map((m) => m[1]) : [],
+  );
+
+  const release = readFileSync(RELEASE, 'utf8');
+  const reenviadas = new Set(
+    [...release.matchAll(/fromJSON\(needs\.prepare\.outputs\.config\)\['([a-z0-9-]+)'\]/g)]
+      .map((m) => m[1]),
+  );
+  const porInput = new Set(
+    [...release.matchAll(/^\s+[a-z0-9-]+: \$\{\{ inputs\.([a-z0-9-]+) \}\}$/gm)].map((m) => m[1]),
+  );
+
+  if (specKeys.size === 0) {
+    fail(SPEC_FILE, 'no se pudo leer ninguna clave de SPEC; el invariante 8 quedaria sin comprobar');
+  }
+
+  for (const key of specKeys) {
+    if (!reenviadas.has(key)) {
+      fail(RELEASE, `el perfil declara \`${key}\` y el orquestador no lo reenvia desde la `
+        + 'configuracion: es una clave del perfil que no llega a ninguna etapa');
+    }
+  }
+  for (const key of reenviadas) {
+    if (!specKeys.has(key)) {
+      fail(SPEC_FILE, `\`${key}\` se reenvia desde la configuracion y no esta en SPEC: `
+        + 'un consumidor migrado al perfil no tiene como darle valor');
+    }
+  }
+  for (const key of porInput) {
+    if (!invocation.has(key)) {
+      fail(RELEASE, `\`${key}\` se reenvia como \`inputs.${key}\` sin pasar por la configuracion `
+        + 'y no esta en INVOCATION_ONLY: o es forma y le falta su clave de perfil, o es '
+        + 'invocacion y hay que declararlo como tal');
+    }
+  }
+  checked.push(`${SPEC_FILE} <-> ${RELEASE} (${specKeys.size} claves de perfil)`);
 }
 
 if (errors.length > 0) {

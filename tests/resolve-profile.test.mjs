@@ -1,0 +1,274 @@
+#!/usr/bin/env node
+/**
+ * Pruebas del resolvedor del perfil declarativo (P-018). Igual que las del
+ * motor de gates: runner nativo de Node, sin dependencias.
+ *
+ * Lo que se prueba aqui no es que el resolvedor sepa copiar valores. Es que
+ * **falle** ante las cosas que hoy pasan la resolucion del `uses:` y revientan
+ * despues (R-025), y que un consumidor sin perfil siga ejecutando lo de antes.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const RESOLVE = join(here, '..', '.github', 'actions', 'resolve-profile', 'resolve.mjs');
+
+/** Los inputs del orquestador que las pruebas tocan, con sus defaults reales. */
+const INPUTS = {
+  'image-name': 'mibanco-api',
+  'app-name': '',
+  component: 'api',
+  'part-of': '',
+  'app-version': '',
+  runtime: 'node',
+  'runtime-version': '22',
+  'min-coverage': 0,
+  context: '.',
+  dockerfile: 'Dockerfile',
+  'container-port': '3000',
+  'service-port': '80',
+  'service-name': '',
+  'health-path': '/health',
+  'root-path': '/',
+  'expected-root-body': 'Hola Mibanco Challenge',
+  replicas: '2',
+  'cpu-request': '50m',
+  'cpu-limit': '500m',
+  'memory-request': '96Mi',
+  'memory-limit': '256Mi',
+  'grace-period': '30',
+  'manifests-source': 'repo',
+  'manifests-path': 'k8s',
+  'rollout-timeout': '180s',
+  'rollback-on-failure': true,
+  'extra-env': '',
+  'smoke-image': false,
+  'smoke-container-port': '3000',
+  'smoke-host-port': '3080',
+  'smoke-env': '',
+  dast: false,
+  'scan-severity': 'CRITICAL,HIGH,MEDIUM',
+  'fail-on-image-findings': true,
+};
+
+function run({ profile, inputs = INPUTS }) {
+  const workdir = mkdtempSync(join(tmpdir(), 'perfil-'));
+  const outPath = join(workdir, 'github_output');
+  const result = spawnSync(process.execPath, [RESOLVE], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GITHUB_OUTPUT: outPath,
+      GITHUB_STEP_SUMMARY: join(workdir, 'summary.md'),
+      PROFILE_PATH: profile === undefined ? '' : '.github/framework.yml',
+      PROFILE_JSON: profile === undefined ? '' : JSON.stringify(profile),
+      INPUTS_JSON: JSON.stringify(inputs),
+    },
+  });
+  let config = null;
+  if (result.status === 0) {
+    const raw = readFileSync(outPath, 'utf8');
+    const m = raw.match(/config<<__EOF__\n([\s\S]*?)\n__EOF__/);
+    config = m ? JSON.parse(m[1]) : null;
+  }
+  rmSync(workdir, { recursive: true, force: true });
+  return { status: result.status, stderr: result.stderr, config };
+}
+
+const perfil = (extra) => ({ version: 1, ...extra });
+
+// --- Compatibilidad: lo que decide si `v1` puede seguir siendo movil --------
+
+test('sin perfil, la configuracion es exactamente la de los inputs', () => {
+  const { status, config } = run({ profile: undefined });
+  assert.equal(status, 0);
+  assert.deepEqual(config, INPUTS);
+});
+
+test('sin perfil no se valida nada: un input incoherente pasa igual que hoy', () => {
+  // `replicas: 0` es justo lo que R-025 describe. Sin perfil tiene que seguir
+  // pasando, porque validar a un consumidor que no ha migrado lo romperia al
+  // mover `v1`.
+  const { status, config } = run({ profile: undefined, inputs: { ...INPUTS, replicas: '0' } });
+  assert.equal(status, 0);
+  assert.equal(config.replicas, '0');
+});
+
+test('el perfil manda clave a clave: lo que no declara sigue viniendo del input', () => {
+  const { status, config } = run({ profile: perfil({ resources: { replicas: 5 } }) });
+  assert.equal(status, 0);
+  assert.equal(config.replicas, '5');
+  assert.equal(config['cpu-request'], '50m', 'no declarado: se queda el input');
+  assert.equal(config.dockerfile, 'Dockerfile');
+});
+
+// --- Tipos: las etapas declaran boolean y number, no cadenas ---------------
+
+test('los booleanos y los numeros del perfil llegan como tales, no como texto', () => {
+  const { status, config } = run({
+    profile: perfil({
+      checks: { 'min-coverage': 80, smoke: { enabled: true }, dast: { enabled: true } },
+    }),
+  });
+  assert.equal(status, 0);
+  assert.equal(config['min-coverage'], 80);
+  assert.equal(typeof config['min-coverage'], 'number');
+  assert.equal(config['smoke-image'], true);
+  assert.equal(typeof config['smoke-image'], 'boolean');
+  assert.equal(typeof config.dast, 'boolean');
+});
+
+// --- Lo que hoy pasa el `uses:` y falla mas tarde --------------------------
+
+test('una errata en una clave es un error, no un valor ignorado en silencio', () => {
+  const { status, stderr } = run({ profile: perfil({ resources: { relicas: 5 } }) });
+  assert.equal(status, 1);
+  assert.match(stderr, /resources\.relicas` no existe en el perfil/);
+});
+
+test('replicas en 0 se rechaza', () => {
+  const { status, stderr } = run({ profile: perfil({ resources: { replicas: 0 } }) });
+  assert.equal(status, 1);
+  assert.match(stderr, /tiene que ser 1 o mas/);
+});
+
+test('un puerto fuera de rango se rechaza', () => {
+  const { status, stderr } = run({ profile: perfil({ service: { 'container-port': 70000 } }) });
+  assert.equal(status, 1);
+  assert.match(stderr, /un puerto va de 1 a 65535/);
+});
+
+test('una ruta de health sin barra inicial se rechaza', () => {
+  const { status, stderr } = run({ profile: perfil({ service: { 'health-path': 'health' } }) });
+  assert.equal(status, 1);
+  assert.match(stderr, /tiene que empezar por/);
+});
+
+test('una cantidad de Kubernetes mal escrita se rechaza', () => {
+  const { status, stderr } = run({ profile: perfil({ resources: { 'memory-limit': '256 MB' } }) });
+  assert.equal(status, 1);
+  assert.match(stderr, /no es una cantidad de Kubernetes/);
+});
+
+test('un enumerado fuera de la lista se rechaza', () => {
+  const { status, stderr } = run({ profile: perfil({ runtime: { kind: 'golang' } }) });
+  assert.equal(status, 1);
+  assert.match(stderr, /solo admite: node, python/);
+});
+
+test('una severidad inventada en el escaneo de imagen se rechaza', () => {
+  const { status, stderr } = run({
+    profile: perfil({ checks: { 'image-scan': { severity: 'CRITICAL,GRAVE' } } }),
+  });
+  assert.equal(status, 1);
+  assert.match(stderr, /incluye `GRAVE`/);
+});
+
+// --- Coherencias entre valores, que ningun input puede comprobar solo ------
+
+test('manifests-source framework sin app.name se rechaza', () => {
+  const { status, stderr } = run({
+    profile: perfil({ deployment: { 'manifests-source': 'framework' } }),
+  });
+  assert.equal(status, 1);
+  assert.match(stderr, /el manifiesto saldria sin nombre/);
+});
+
+test('cpu-request mayor que cpu-limit se rechaza', () => {
+  const { status, stderr } = run({
+    profile: perfil({ resources: { 'cpu-request': '800m', 'cpu-limit': '500m' } }),
+  });
+  assert.equal(status, 1);
+  assert.match(stderr, /el pod no programa/);
+});
+
+test('DAST encendido con el smoke apagado se rechaza', () => {
+  const { status, stderr } = run({
+    profile: perfil({ checks: { smoke: { enabled: false }, dast: { enabled: true } } }),
+  });
+  assert.equal(status, 1);
+  assert.match(stderr, /necesita el mismo arranque del contenedor/);
+});
+
+test('se informa de TODOS los problemas a la vez, no del primero', () => {
+  const { status, stderr } = run({
+    profile: perfil({
+      resources: { replicas: 0 },
+      service: { 'health-path': 'health' },
+      runtime: { kind: 'golang' },
+    }),
+  });
+  assert.equal(status, 1);
+  assert.match(stderr, /tiene 3 problema\(s\)/);
+});
+
+// --- La derivacion que elimina dos inputs que podian discrepar -------------
+
+test('el puerto del smoke se deriva del puerto del servicio', () => {
+  const { status, config } = run({ profile: perfil({ service: { 'container-port': 8080 } }) });
+  assert.equal(status, 0);
+  assert.equal(config['container-port'], '8080');
+  assert.equal(config['smoke-container-port'], '8080', 'el smoke levanta esta misma imagen');
+});
+
+test('un puerto de smoke declarado a proposito gana a la derivacion', () => {
+  const { status, config } = run({
+    profile: perfil({ service: { 'container-port': 8080 }, checks: { smoke: { 'container-port': 9090 } } }),
+  });
+  assert.equal(status, 0);
+  assert.equal(config['smoke-container-port'], '9090');
+});
+
+// --- Los mapas de entorno ---------------------------------------------------
+
+test('un mapa de entorno se serializa al formato CLAVE=valor por linea', () => {
+  const { status, config } = run({
+    profile: perfil({ deployment: { env: { SERVICE_NAME: 'mibanco', NODE_ENV: 'production' } } }),
+  });
+  assert.equal(status, 0);
+  assert.equal(config['extra-env'], 'SERVICE_NAME=mibanco\nNODE_ENV=production');
+});
+
+test('un nombre de variable de entorno invalido se rechaza', () => {
+  const { status, stderr } = run({
+    profile: perfil({ deployment: { env: { 'NO-VALE': 'x' } } }),
+  });
+  assert.equal(status, 1);
+  assert.match(stderr, /no es un nombre de variable de entorno valido/);
+});
+
+test('un mapa de entorno que no es un mapa se rechaza', () => {
+  const { status, stderr } = run({
+    profile: perfil({ deployment: { env: 'SERVICE_NAME=mibanco' } }),
+  });
+  assert.equal(status, 1);
+  assert.match(stderr, /tiene que ser un mapa/);
+});
+
+// --- Forma del propio perfil ------------------------------------------------
+
+test('una version de perfil desconocida se rechaza', () => {
+  const { status, stderr } = run({ profile: { version: 2, resources: { replicas: 3 } } });
+  assert.equal(status, 1);
+  assert.match(stderr, /`version` tiene que ser 1/);
+});
+
+test('sin nombre de imagen por ninguno de los dos caminos, falla', () => {
+  const { status, stderr } = run({ profile: undefined, inputs: { ...INPUTS, 'image-name': '' } });
+  assert.equal(status, 1);
+  assert.match(stderr, /No hay nombre de imagen/);
+});
+
+test('el nombre de imagen puede venir solo del perfil', () => {
+  const { status, config } = run({
+    profile: perfil({ image: { name: 'mibanco-api' } }),
+    inputs: { ...INPUTS, 'image-name': '' },
+  });
+  assert.equal(status, 0);
+  assert.equal(config['image-name'], 'mibanco-api');
+});

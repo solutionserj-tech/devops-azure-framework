@@ -10,6 +10,18 @@ name: Reusable Release
 on:
   workflow_call:
     inputs:
+      # --- Perfil declarativo ---------------------------------------------
+      profile:
+        description: >-
+          Ruta del perfil declarativo dentro del repositorio consumidor, por
+          ejemplo `.github/framework.yml`. Vacio conserva el comportamiento
+          anterior: todos los valores de forma salen de los inputs de abajo.
+          Declarado, el perfil manda sobre los inputs clave a clave, de modo
+          que una migracion puede hacerse por partes (P-018).
+        type: string
+        required: false
+        default: ''
+
       # --- CI -------------------------------------------------------------
       skip-ci:
         description: Omitir la reconstruccion y las pruebas. Solo para re-despliegues.
@@ -85,9 +97,14 @@ on:
         required: false
         default: Dockerfile
       image-name:
-        description: Repositorio de la imagen dentro del registro.
+        description: >-
+          Repositorio de la imagen dentro del registro. Puede venir del perfil
+          como `image.name`; si no llega por ninguno de los dos caminos,
+          `prepare` falla con un mensaje explicito. Dejo de ser `required` al
+          existir dos caminos, no porque sea opcional.
         type: string
-        required: true
+        required: false
+        default: ''
       image-tag:
         description: Tag inmutable. Por defecto el commit SHA del run.
         type: string
@@ -284,8 +301,10 @@ permissions:
   contents: read
 
 jobs:
-  # El tag inmutable se resuelve una sola vez y lo comparten build, publish y
-  # deploy, para que no haya forma de que difieran entre etapas.
+  # Dos cosas que se resuelven UNA vez y comparten las cuatro etapas: el tag
+  # inmutable, para que no puedan diferir entre ellas, y la configuracion de
+  # forma de la aplicacion, que sale del perfil del consumidor cuando lo hay y
+  # de los inputs cuando no (P-018).
   prepare:
     name: Preparar release
     runs-on: ${{ inputs.runs-on }}
@@ -294,6 +313,7 @@ jobs:
       contents: read
     outputs:
       image-tag: ${{ steps.tag.outputs.image-tag }}
+      config: ${{ steps.profile.outputs.config }}
     steps:
       - name: Resolver tag inmutable
         id: tag
@@ -306,26 +326,44 @@ jobs:
           echo "image-tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "Tag inmutable del release: ${tag}"
 
+      # El perfil vive en el repositorio consumidor, asi que hace falta su
+      # checkout. `actions/checkout` sin `repository` trae el repo llamante en
+      # el commit del run: exactamente el codigo que se va a construir, no el
+      # de la rama por defecto. Solo cuando hay perfil que leer.
+      - name: Checkout del consumidor
+        if: inputs.profile != ''
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Resolver perfil
+        id: profile
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/resolve-profile@v1
+        with:
+          profile-path: ${{ inputs.profile }}
+          inputs-json: ${{ toJSON(inputs) }}
+
   ci:
     name: CI
+    needs: [prepare]
     if: ${{ !inputs.skip-ci }}
     uses: solutionserj-tech/devops-azure-framework/.github/workflows/reusable-ci.yml@v1
     permissions:
       contents: read
     with:
-      runtime: ${{ inputs.runtime }}
-      runtime-version: ${{ inputs.runtime-version }}
-      working-directory: ${{ inputs.working-directory }}
-      cache-dependency-path: ${{ inputs.cache-dependency-path }}
-      install-command: ${{ inputs.install-command }}
-      lint-command: ${{ inputs.lint-command }}
-      build-command: ${{ inputs.build-command }}
-      test-unit-command: ${{ inputs.test-unit-command }}
-      test-integration-command: ${{ inputs.test-integration-command }}
-      coverage-command: ${{ inputs.coverage-command }}
-      coverage-path: ${{ inputs.coverage-path }}
-      typecheck-command: ${{ inputs.typecheck-command }}
-      min-coverage: ${{ inputs.min-coverage }}
+      runtime: ${{ fromJSON(needs.prepare.outputs.config)['runtime'] }}
+      runtime-version: ${{ fromJSON(needs.prepare.outputs.config)['runtime-version'] }}
+      working-directory: ${{ fromJSON(needs.prepare.outputs.config)['working-directory'] }}
+      cache-dependency-path: ${{ fromJSON(needs.prepare.outputs.config)['cache-dependency-path'] }}
+      install-command: ${{ fromJSON(needs.prepare.outputs.config)['install-command'] }}
+      lint-command: ${{ fromJSON(needs.prepare.outputs.config)['lint-command'] }}
+      build-command: ${{ fromJSON(needs.prepare.outputs.config)['build-command'] }}
+      test-unit-command: ${{ fromJSON(needs.prepare.outputs.config)['test-unit-command'] }}
+      test-integration-command: ${{ fromJSON(needs.prepare.outputs.config)['test-integration-command'] }}
+      coverage-command: ${{ fromJSON(needs.prepare.outputs.config)['coverage-command'] }}
+      coverage-path: ${{ fromJSON(needs.prepare.outputs.config)['coverage-path'] }}
+      typecheck-command: ${{ fromJSON(needs.prepare.outputs.config)['typecheck-command'] }}
+      min-coverage: ${{ fromJSON(needs.prepare.outputs.config)['min-coverage'] }}
       runs-on: ${{ inputs.runs-on }}
 
   build:
@@ -337,24 +375,24 @@ jobs:
     permissions:
       contents: read
     with:
-      context: ${{ inputs.context }}
-      dockerfile: ${{ inputs.dockerfile }}
-      image-name: ${{ inputs.image-name }}
+      context: ${{ fromJSON(needs.prepare.outputs.config)['context'] }}
+      dockerfile: ${{ fromJSON(needs.prepare.outputs.config)['dockerfile'] }}
+      image-name: ${{ fromJSON(needs.prepare.outputs.config)['image-name'] }}
       image-tag: ${{ needs.prepare.outputs.image-tag }}
-      app-version: ${{ inputs.app-version }}
-      scan-severity: ${{ inputs.scan-severity }}
-      fail-on-findings: ${{ inputs.fail-on-image-findings }}
-      smoke-image: ${{ inputs.smoke-image }}
-      dast: ${{ inputs.dast }}
-      zap-version: ${{ inputs.zap-version }}
-      dast-spider-minutes: ${{ inputs.dast-spider-minutes }}
-      smoke-container-port: ${{ inputs.smoke-container-port }}
-      smoke-host-port: ${{ inputs.smoke-host-port }}
-      smoke-health-path: ${{ inputs.health-path }}
-      smoke-root-path: ${{ inputs.root-path }}
-      smoke-expected-body: ${{ inputs.expected-root-body }}
-      smoke-env: ${{ inputs.smoke-env }}
-      exceptions-path: ${{ inputs.exceptions-path }}
+      app-version: ${{ fromJSON(needs.prepare.outputs.config)['app-version'] }}
+      scan-severity: ${{ fromJSON(needs.prepare.outputs.config)['scan-severity'] }}
+      fail-on-findings: ${{ fromJSON(needs.prepare.outputs.config)['fail-on-image-findings'] }}
+      smoke-image: ${{ fromJSON(needs.prepare.outputs.config)['smoke-image'] }}
+      dast: ${{ fromJSON(needs.prepare.outputs.config)['dast'] }}
+      zap-version: ${{ fromJSON(needs.prepare.outputs.config)['zap-version'] }}
+      dast-spider-minutes: ${{ fromJSON(needs.prepare.outputs.config)['dast-spider-minutes'] }}
+      smoke-container-port: ${{ fromJSON(needs.prepare.outputs.config)['smoke-container-port'] }}
+      smoke-host-port: ${{ fromJSON(needs.prepare.outputs.config)['smoke-host-port'] }}
+      smoke-health-path: ${{ fromJSON(needs.prepare.outputs.config)['health-path'] }}
+      smoke-root-path: ${{ fromJSON(needs.prepare.outputs.config)['root-path'] }}
+      smoke-expected-body: ${{ fromJSON(needs.prepare.outputs.config)['expected-root-body'] }}
+      smoke-env: ${{ fromJSON(needs.prepare.outputs.config)['smoke-env'] }}
+      exceptions-path: ${{ fromJSON(needs.prepare.outputs.config)['exceptions-path'] }}
       runs-on: ${{ inputs.runs-on }}
 
   publish:
@@ -367,7 +405,7 @@ jobs:
       actions: read
     with:
       acr-name: ${{ inputs.acr-name }}
-      image-name: ${{ inputs.image-name }}
+      image-name: ${{ fromJSON(needs.prepare.outputs.config)['image-name'] }}
       image-tag: ${{ needs.prepare.outputs.image-tag }}
       additional-tags: ${{ inputs.additional-tags }}
       image-artifact: ${{ needs.build.outputs.image-artifact }}
@@ -380,7 +418,9 @@ jobs:
 
   deploy:
     name: Desplegar en AKS
-    needs: [publish]
+    # `prepare` no aporta orden —`publish` ya depende de el— pero si contexto:
+    # sin declararlo, `needs.prepare.outputs.config` no existe en este job.
+    needs: [prepare, publish]
     # El environment protegido se declara DENTRO de reusable-aks-deploy.yml:
     # GitHub no admite `environment:` en un job que usa `uses:`.
     uses: solutionserj-tech/devops-azure-framework/.github/workflows/reusable-aks-deploy.yml@v1
@@ -393,29 +433,29 @@ jobs:
       resource-group: ${{ inputs.resource-group }}
       namespace: ${{ inputs.namespace }}
       deployment-name: ${{ inputs.deployment-name }}
-      container-name: ${{ inputs.container-name }}
+      container-name: ${{ fromJSON(needs.prepare.outputs.config)['container-name'] }}
       image-ref: ${{ needs.publish.outputs.image-ref }}
-      app-version: ${{ inputs.app-version }}
-      manifests-source: ${{ inputs.manifests-source }}
-      manifests-path: ${{ inputs.manifests-path }}
-      app-name: ${{ inputs.app-name }}
-      container-port: ${{ inputs.container-port }}
-      replicas: ${{ inputs.replicas }}
-      cpu-request: ${{ inputs.cpu-request }}
-      memory-request: ${{ inputs.memory-request }}
-      cpu-limit: ${{ inputs.cpu-limit }}
-      memory-limit: ${{ inputs.memory-limit }}
-      grace-period: ${{ inputs.grace-period }}
-      component: ${{ inputs.component }}
-      part-of: ${{ inputs.part-of }}
-      extra-env: ${{ inputs.extra-env }}
-      service-name: ${{ inputs.service-name }}
-      service-port: ${{ inputs.service-port }}
-      health-path: ${{ inputs.health-path }}
-      root-path: ${{ inputs.root-path }}
-      expected-root-body: ${{ inputs.expected-root-body }}
-      rollout-timeout: ${{ inputs.rollout-timeout }}
-      rollback-on-failure: ${{ inputs.rollback-on-failure }}
+      app-version: ${{ fromJSON(needs.prepare.outputs.config)['app-version'] }}
+      manifests-source: ${{ fromJSON(needs.prepare.outputs.config)['manifests-source'] }}
+      manifests-path: ${{ fromJSON(needs.prepare.outputs.config)['manifests-path'] }}
+      app-name: ${{ fromJSON(needs.prepare.outputs.config)['app-name'] }}
+      container-port: ${{ fromJSON(needs.prepare.outputs.config)['container-port'] }}
+      replicas: ${{ fromJSON(needs.prepare.outputs.config)['replicas'] }}
+      cpu-request: ${{ fromJSON(needs.prepare.outputs.config)['cpu-request'] }}
+      memory-request: ${{ fromJSON(needs.prepare.outputs.config)['memory-request'] }}
+      cpu-limit: ${{ fromJSON(needs.prepare.outputs.config)['cpu-limit'] }}
+      memory-limit: ${{ fromJSON(needs.prepare.outputs.config)['memory-limit'] }}
+      grace-period: ${{ fromJSON(needs.prepare.outputs.config)['grace-period'] }}
+      component: ${{ fromJSON(needs.prepare.outputs.config)['component'] }}
+      part-of: ${{ fromJSON(needs.prepare.outputs.config)['part-of'] }}
+      extra-env: ${{ fromJSON(needs.prepare.outputs.config)['extra-env'] }}
+      service-name: ${{ fromJSON(needs.prepare.outputs.config)['service-name'] }}
+      service-port: ${{ fromJSON(needs.prepare.outputs.config)['service-port'] }}
+      health-path: ${{ fromJSON(needs.prepare.outputs.config)['health-path'] }}
+      root-path: ${{ fromJSON(needs.prepare.outputs.config)['root-path'] }}
+      expected-root-body: ${{ fromJSON(needs.prepare.outputs.config)['expected-root-body'] }}
+      rollout-timeout: ${{ fromJSON(needs.prepare.outputs.config)['rollout-timeout'] }}
+      rollback-on-failure: ${{ fromJSON(needs.prepare.outputs.config)['rollback-on-failure'] }}
       runs-on: ${{ inputs.runs-on }}
     secrets:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}

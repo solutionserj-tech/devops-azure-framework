@@ -1,0 +1,112 @@
+# Perfil declarativo del framework: las 48 claves, con su valor por defecto.
+#
+# Copiar esto entero NO es la idea. Un perfil real declara solo lo que se
+# aparta del defecto; el resto lo pone el framework. El perfil del consumidor
+# de referencia declara 30 de las 48.
+#
+# Todas las claves son opcionales salvo el nombre de la imagen, que tiene que
+# llegar por aqui (`image.name`) o por el `with:` (`image-name`).
+#
+# Ojo con una sutileza: declarar una clave con el valor vacio ES declararla, y
+# el perfil manda. `image.name: ''` no significa «que lo ponga el with:»,
+# significa «sin nombre», y el framework lo rechaza. Para que un valor venga
+# del `with:`, la clave no se escribe.
+#
+# Lo que NO va aqui son las coordenadas de despliegue —`acr-name`,
+# `environment`, `aks-cluster`, `resource-group`, `namespace`,
+# `deployment-name`, `additional-tags`, `image-tag`, `skip-ci` y `runs-on`—.
+# Cambian por entorno y no por aplicacion, asi que siguen en el `with:` de
+# cd.yml, casi todas desde `vars` del repositorio.
+#
+# Referencia y reglas de validacion:
+# .github/actions/resolve-profile/README.md
+
+version: 1
+
+# Como se identifica la aplicacion. Estas etiquetas viajan a los manifiestos.
+app:
+  name: ''                      # obligatorio si manifests-source es `framework`
+  component: api
+  part-of: ''                   # por defecto, el valor de app.name
+  version: ''                   # vacio = los 7 primeros del commit SHA
+
+# Como se construye y se prueba. Los comandos por defecto son de npm; con
+# `kind: python` hay que darlos todos.
+runtime:
+  kind: node                    # node | python
+  version: '22'
+  working-directory: '.'
+  cache-dependency-path: ''
+  coverage-path: coverage/coverage-summary.json
+  commands:
+    install: npm ci
+    lint: npm run lint
+    build: npm run build
+    typecheck: ''               # vacio = no se ejecuta
+    test-unit: npm run test:unit
+    test-integration: npm run test:integration
+    coverage: npm run test:coverage
+
+# De donde sale la imagen.
+image:
+  context: '.'
+  dockerfile: Dockerfile
+  name: mi-aplicacion           # obligatorio por aqui o por `image-name`
+
+# Que expone la aplicacion. `container-port` es tambien el puerto que usa el
+# smoke de la imagen, salvo que checks.smoke.container-port diga otra cosa:
+# es la misma imagen, y que fueran dos valores independientes era R-025.
+service:
+  container-port: 3000
+  name: ''                      # por defecto, el valor de app.name
+  port: 80
+  health-path: /health
+  root-path: /
+  expected-root-body: Hola Mibanco Challenge
+
+# Lo que pide al cluster. Cantidades de Kubernetes: `500m`, `256Mi`.
+resources:
+  replicas: 2
+  cpu-request: 50m
+  cpu-limit: 500m
+  memory-request: 96Mi
+  memory-limit: 256Mi
+  grace-period: 30              # segundos
+
+deployment:
+  container-name: ''            # por defecto, el valor de app.name
+  # `repo`: los manifiestos los trae el consumidor desde manifests-path.
+  # `framework`: los renderiza el framework desde sus plantillas endurecidas.
+  # `none`: no se aplican manifiestos, solo se actualiza la imagen.
+  manifests-source: repo
+  manifests-path: k8s
+  rollout-timeout: 180s
+  rollback-on-failure: true
+  # Variables de entorno de la aplicacion, como mapa. No admite secretos: para
+  # eso se usan Secrets de Kubernetes.
+  env: {}
+
+checks:
+  min-coverage: 0               # 0 a 100
+  exceptions-path: .security/exceptions.yml
+
+  # Arranca la imagen recien construida y comprueba que responde, que no corre
+  # como root y que la raiz devuelve el texto esperado.
+  smoke:
+    enabled: false
+    container-port: 3000        # por defecto, service.container-port
+    host-port: 3080
+    env: {}
+
+  # Baseline pasivo de OWASP ZAP contra la imagen, antes de publicarla. ZAP
+  # corre con -I y no decide: el umbral lo aplica el gate, y para DAST bloquea
+  # desde `low` porque ZAP no tiene Critical (D-046). Necesita el smoke
+  # encendido, porque reutiliza su arranque del contenedor.
+  dast:
+    enabled: false
+    zap-version: '2.17.1'
+    spider-minutes: 1
+
+  image-scan:
+    severity: CRITICAL,HIGH,MEDIUM
+    fail-on-findings: true
