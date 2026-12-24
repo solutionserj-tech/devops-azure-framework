@@ -55,11 +55,12 @@ que corre entero en menos de un minuto.
 Responde: *¿la lógica decide bien?* Ejecuta código real contra entradas fijas, sin red y sin runner.
 Aquí vive el motor de gates, que es donde se decide si un PR se bloquea.
 
-### Lo que ya está: 18 pruebas sobre `gate.mjs`
+### Lo que ya está: 41 pruebas, 18 sobre `gate.mjs` y 23 sobre `resolve.mjs`
 
-`node --test "tests/**/*.test.mjs"` — fixtures en
+`node --test "tests/**/*.test.mjs"` — fixtures del gate en
 `tests/fixtures/{clean,dirty,image-only,dast,dast-high,dast-roto}/`. La fixture `dast/` es el
 informe que ZAP escribió de verdad contra la imagen del consumidor de Python, no uno inventado.
+Las del perfil declarativo no necesitan fixtures: el perfil se pasa como JSON por entorno.
 
 | ID | Qué comprueba | Si falla |
 | --- | --- | --- |
@@ -82,10 +83,31 @@ informe que ZAP escribió de verdad contra la imagen del consumidor de Python, n
 | ✅ UNI-22 | DAST: una excepción vigente por `pluginid` suprime su alerta y deja las demás | El identificador de ZAP es el `pluginid`: si no casa, las excepciones del consumidor no suprimen nada o lo suprimen todo |
 | ✅ UNI-23 | **DAST: un informe con otra forma es error de configuración, no cero hallazgos** | Es UNI-14 resuelto para este parser. Si deja de fallar, un cambio de formato de ZAP pasa a verde sin que nadie lo note |
 
+### El perfil declarativo: 23 pruebas sobre `resolve.mjs`
+
+Lo que se prueba no es que el resolvedor sepa copiar valores. Es que **falle** ante lo que hoy pasa
+la resolución del `uses:` y revienta después (R-025), y que un consumidor sin perfil siga ejecutando
+exactamente lo de antes.
+
+| ID | Qué comprueba | Si falla |
+| --- | --- | --- |
+| ✅ UNI-24 | **Sin perfil, la configuración es idéntica a los inputs, y no se valida nada** | Es lo que permite mover `v1` sin romper a quien no ha migrado (D-024, R-005). Si se rompe, el siguiente movimiento del tag tumba al consumidor que no haya migrado |
+| ✅ UNI-25 | El perfil manda clave a clave; lo que no declara sigue viniendo del input | La precedencia es lo que hace migrable el cambio por partes. Si deja de ser clave a clave, migrar pasa a ser todo o nada |
+| ✅ UNI-26 | Los booleanos y números del perfil llegan como tales, no como texto | Las etapas declaran `type: boolean` y `type: number`. Un `'true'` en vez de `true` hace fallar la invocación del reusable, no la aplicación |
+| ✅ UNI-27 | **Una errata en una clave es un error, no un valor ignorado en silencio** | La comprobación que más trabajo ahorra: hoy un `relicas: 5` se descubre viendo dos réplicas en el clúster |
+| ✅ UNI-28 a UNI-33 | Rangos y formatos: `replicas` en 0, puerto fuera de rango, ruta sin barra inicial, cantidad de Kubernetes mal escrita, enumerado fuera de lista, severidad inventada | Los seis pasan hoy la resolución del `uses:`. Si dejan de fallar aquí, vuelven a fallar en el clúster |
+| ✅ UNI-34 a UNI-36 | **Coherencias entre valores**: `manifests-source: framework` sin `app.name`, `cpu-request` mayor que `cpu-limit`, DAST encendido con el smoke apagado | Es lo que `workflow_call` no puede hacer ni en principio: mira un input cada vez. Si se pierden, se pierde el motivo entero del perfil |
+| ✅ UNI-37 | Se informa de **todos** los problemas a la vez, no del primero | Un validador que para en el primer error convierte una migración en una partida de adivinanzas, un run por errata |
+| ✅ UNI-38 | El puerto del smoke se deriva del puerto del servicio | Dos inputs que describen la misma cosa y podían discrepar: el ejemplo literal de R-025 |
+| ✅ UNI-39 | Un puerto de smoke declarado a propósito gana a la derivación | Una derivación que no se puede desactivar deja de ser una comodidad y pasa a ser una limitación |
+| ✅ UNI-40 a UNI-42 | Mapas de entorno: se serializan a `CLAVE=valor` por línea, un nombre inválido se rechaza, una cadena donde va un mapa se rechaza | El formato que viaja a las etapas no cambió; lo que cambió es que ahora se puede comprobar antes de enviarlo |
+| ✅ UNI-43 a UNI-46 | Forma del perfil: `version` desconocida, sin nombre de imagen por ningún camino, nombre de imagen solo desde el perfil | `image-name` dejó de ser `required` al existir dos caminos; estas tres son lo que sustituye a esa garantía |
+
 ### Lo que falta, y por qué importa
 
 | ID | Qué comprueba | Si falla / por qué no está cubierto |
 | --- | --- | --- |
+| ⬜ UNI-47 | **Nadie comprueba el perfil de un consumidor hasta que su CD se ejecuta** | `validate-contracts.mjs` corre en el framework y no ve los repositorios consumidores, así que el octavo invariante protege la especificación, no los perfiles reales. Un `profile-check` invocable desde el CI del consumidor —el mismo `resolve.mjs`, sin construir nada— adelantaría el fallo del push a `main` al pull request. Registrado como R-026 |
 | ⬜ UNI-14 | **Un reporte presente pero con esquema desconocido no puede dar verde** —en `fromTrivy`, `fromGitleaks` y `fromSarif` | El hueco más serio del catálogo, hoy reducido a tres de los cuatro parsers. `controlsSeen` registra el control **por nombre de fichero**, y esos tres devuelven `[]` ante una forma que no entienden: `fromTrivy` lee `doc.Results[].Vulnerabilities[]`, `fromGitleaks` exige un array, `fromSarif` lee `doc.runs`. Si una herramienta cambia su JSON, el gate ve cero hallazgos, da el control por ejecutado y **pasa**. El diseño *fail-closed* cubre el reporte ausente, no el ilegible. `fromZap` ya no lo hereda: registra el error de configuración y está cubierto por UNI-23, que es exactamente la forma que les falta a los otros tres. El caso: una fixture con `{}` y otra con claves renombradas deben terminar en error de configuración, no en cero hallazgos |
 | ⬜ UNI-15 | `validate-contracts.mjs` no tiene pruebas | Es quien decide si el framework es coherente consigo mismo —diez invariantes— y nadie comprueba que **detecte** las violaciones. Hoy solo sabemos que no se queja del repositorio actual |
 | ⬜ UNI-16 | `verify-rendered-manifests.py` no tiene pruebas | Se le pasa la salida real de la action y pasa. Nadie comprueba que **rechace** un manifiesto relajado. Mientras no exista, su verde significa «el script corrió», no «el endurecimiento está» |

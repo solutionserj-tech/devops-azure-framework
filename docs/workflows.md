@@ -386,7 +386,48 @@ Inputs: unión de los inputs de `reusable-ci.yml`, `reusable-docker-build.yml`,
 
 | Input | Tipo | Req. | Default | Descripción |
 | --- | --- | --- | --- | --- |
+| `profile` | string | no | `''` | Ruta del perfil declarativo del consumidor. Vacío conserva el comportamiento anterior. |
 | `skip-ci` | boolean | no | `false` | Omitir la reconstrucción/pruebas (solo para re-despliegues). |
+
+### El perfil declarativo
+
+Los 48 inputs que describen **la forma de la aplicación** —cómo se construye, qué expone, qué
+recursos pide, qué comprobaciones pasa— pueden venir de un fichero del repositorio consumidor en
+lugar del `with:`:
+
+```yaml
+    with:
+      profile: .github/framework.yml
+      skip-ci: ${{ inputs.skip-ci == true }}
+      acr-name: ${{ vars.ACR_NAME }}
+      environment: ${{ vars.DEPLOY_ENVIRONMENT }}
+      aks-cluster: ${{ vars.AKS_CLUSTER }}
+      resource-group: ${{ vars.AKS_RESOURCE_GROUP }}
+      namespace: ${{ vars.AKS_NAMESPACE }}
+      deployment-name: mibanco-api
+```
+
+Medido sobre el consumidor de referencia: **de 36 inputs escritos a mano a 8**, y su `cd.yml` de 112
+líneas a 59. La configuración resultante es idéntica en las 58 claves, comprobada resolviendo las
+dos vías y comparándolas.
+
+El motivo no es la longitud. `workflow_call` solo comprueba tipo y obligatoriedad, nunca coherencia:
+un `replicas: 0`, un `health-path` sin barra inicial o un `cpu-request` mayor que el `cpu-limit`
+pasan la resolución del `uses:` y fallan mucho después (R-025). El perfil se valida entero antes de
+construir nada. La referencia completa está en
+[`.github/actions/resolve-profile/README.md`](../.github/actions/resolve-profile/README.md), y hay
+un perfil comentado con las 48 claves en
+[`docs/examples/framework.yml`](examples/framework.yml).
+
+**El perfil manda clave a clave**, así que una migración puede hacerse por partes, y sin perfil todo
+sigue exactamente igual: es la única forma de que `v1` siga siendo un alias móvil sin romper a quien
+no ha migrado (D-024, R-005). Lo que **no** cubre el perfil son las coordenadas de despliegue —las
+ocho de arriba—, que cambian por entorno y no por aplicación.
+
+> **Esto todavía no acorta el orquestador.** Sus 277 líneas de formulario siguen ahí, porque
+> quitarlas rompería a cualquier consumidor sin migrar en cuanto se moviera `v1`. Se van en `v2`,
+> cuando los inputs de forma dejen de aceptarse. Lo que sí baja hoy, y es lo que se medía, es lo que
+> tiene que escribir y mantener el consumidor.
 
 > **Los inputs de CI se reenvían de verdad.** Hasta ahora este workflow solo pasaba cuatro
 > (`runtime-version`, `working-directory`, `typecheck-command`, `min-coverage`), así que en `main` la
@@ -417,6 +458,7 @@ Permissions del job llamador: `contents: read`, `id-token: write`, `actions: rea
 | `actions/security-gate` | Evalúa reportes contra política + excepciones y decide bloqueo. | `reports-dir`, `policy-path`, `exceptions-path`, `fail-on`, `fail-build` | `gate-status`, `blocking-count`, `report-path` |
 | `actions/smoke-test` | Port-forward al Service y verificación de `/health` y `/`. | `namespace`, `target`, `port`, `health-path`, `root-path`, `expected-body`, `retries` | `smoke-status` |
 | `actions/k8s-manifests` | Renderiza Deployment y Service desde las plantillas del framework, para que el consumidor no mantenga YAML de Kubernetes. | `app-name`, `image-ref`, `container-port`, `replicas`, recursos, `extra-env` | `manifests-dir`, `image-digest` |
+| `actions/resolve-profile` | Lee el perfil declarativo del consumidor, lo valida entero y devuelve la configuración de forma que el orquestador reenvía. | `profile-path`, `inputs-json` | `config`, `used-profile` |
 
 > El plan menciona tres composite actions; se añaden `security-gate`, `smoke-test` y `setup-trivy`
 > porque las tres se consumen desde más de un workflow (PR y release; deploy y rollback; SCA e imagen)

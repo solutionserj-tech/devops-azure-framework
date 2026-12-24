@@ -1,0 +1,87 @@
+name: Resolve Profile
+description: >-
+  Lee el perfil declarativo del repositorio consumidor, lo valida entero y
+  devuelve la configuracion que el orquestador reenvia a sus etapas. Sin
+  perfil devuelve los inputs tal cual, sin validar nada.
+
+inputs:
+  profile-path:
+    description: >-
+      Ruta del perfil dentro del repositorio consumidor. Vacio desactiva el
+      perfil y la configuracion sale integramente de `inputs-json`.
+    required: false
+    default: ''
+  inputs-json:
+    description: >-
+      Los inputs del workflow llamante, tal cual: `${{ toJSON(inputs) }}`.
+    required: true
+
+outputs:
+  config:
+    description: >-
+      JSON con una clave por input de forma del orquestador, ya resuelta.
+    value: ${{ steps.resolve.outputs.config }}
+  used-profile:
+    description: '`true` si habia perfil y se aplico.'
+    value: ${{ steps.convert.outputs.used-profile }}
+
+runs:
+  using: composite
+  steps:
+    # Mismo binario fijado que usan `security-gate` y `k8s-manifests`. Las tres
+    # copias las vigila `scripts/check-tool-pins.py`, que falla si se separan.
+    - name: Asegurar yq
+      if: inputs.profile-path != ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        if command -v yq >/dev/null 2>&1; then
+          echo "yq disponible: $(yq --version)"
+          exit 0
+        fi
+        echo "yq no encontrado; instalando binario fijado."
+        YQ_VERSION=v4.55.1
+        curl -fsSL -o /tmp/yq \
+          "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
+        chmod +x /tmp/yq
+        sudo mv /tmp/yq /usr/local/bin/yq
+        yq --version
+
+    - name: Convertir el perfil a JSON
+      id: convert
+      shell: bash
+      env:
+        PROFILE_PATH: ${{ inputs.profile-path }}
+      run: |
+        set -euo pipefail
+
+        if [ -z "$PROFILE_PATH" ]; then
+          echo "Sin perfil declarativo: la configuracion sale de los inputs."
+          echo 'used-profile=false' >> "$GITHUB_OUTPUT"
+          : > /tmp/profile.json
+          exit 0
+        fi
+
+        # Un perfil declarado y ausente es un error, no una vuelta silenciosa a
+        # los inputs: una ruta mal escrita se veria como "el perfil no hace
+        # nada" y es justo el fallo que este control existe para evitar.
+        if [ ! -f "$PROFILE_PATH" ]; then
+          echo "::error::Se declaro el perfil '$PROFILE_PATH' y el fichero no existe en el repositorio."
+          echo "::error::Comprueba la ruta, y que el job haya hecho checkout antes de llamar a esta action."
+          exit 1
+        fi
+
+        echo "Perfil: $PROFILE_PATH"
+        yq -o=json '.' "$PROFILE_PATH" > /tmp/profile.json
+        echo 'used-profile=true' >> "$GITHUB_OUTPUT"
+
+    - name: Resolver configuracion
+      id: resolve
+      shell: bash
+      env:
+        PROFILE_PATH: ${{ inputs.profile-path }}
+        INPUTS_JSON: ${{ inputs.inputs-json }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        PROFILE_JSON="$(cat /tmp/profile.json)" node "${ACTION_PATH}/resolve.mjs"

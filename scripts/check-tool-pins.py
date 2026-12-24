@@ -47,6 +47,8 @@ TOOLS = [
          r"YQ_VERSION=v([0-9]+\.[0-9]+\.[0-9]+)"),
         ('.github/actions/k8s-manifests/action.yml',
          r"YQ_VERSION=v([0-9]+\.[0-9]+\.[0-9]+)"),
+        ('.github/actions/resolve-profile/action.yml',
+         r"YQ_VERSION=v([0-9]+\.[0-9]+\.[0-9]+)"),
     ]),
     ('tflint', 'terraform-linters/tflint', [
         ('.github/workflows/framework-checks.yml',
