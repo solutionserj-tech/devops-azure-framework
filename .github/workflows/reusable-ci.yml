@@ -7,6 +7,22 @@ name: Reusable CI
 on:
   workflow_call:
     inputs:
+      profile:
+        description: >-
+          Ruta del perfil declarativo dentro del repositorio consumidor, por
+          ejemplo `.github/framework.yml`. Vacio conserva el comportamiento
+          anterior: todos los valores de forma salen de los inputs de abajo.
+          Declarado, el perfil manda sobre los inputs clave a clave, igual que
+          en `reusable-release.yml`.
+
+          Existe para que el workflow de CI del consumidor no tenga que repetir
+          a mano lo que su perfil ya dice. Antes del PR #38 el runtime, los
+          siete comandos, la ruta de cobertura y el umbral vivian dos veces en
+          el mismo repositorio -en el perfil y en el `with:` de `ci.yml`- sin
+          nada que los mantuviera en sintonia (D-051).
+        type: string
+        required: false
+        default: ''
       runtime:
         description: >-
           Runtime del proyecto: "node" o "python". Decide que composite de setup
@@ -114,8 +130,42 @@ permissions:
   contents: read
 
 jobs:
+  # La resolucion va en su propio job, y no como un paso mas del de abajo, por
+  # los pasos con `if: always()`: si el perfil fallara dentro del mismo job,
+  # esos pasos seguirian ejecutandose y leerian una configuracion que no
+  # existe, de modo que el run moriria con un error de expresion en lugar del
+  # mensaje del perfil. Fallando aqui, `ci` no llega a arrancar y el gate lo
+  # reporta como control no superado, que es lo que corresponde.
+  resolve:
+    name: Resolver configuracion
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      config: ${{ steps.profile.outputs.config }}
+    steps:
+      # El perfil vive en el repositorio llamante, asi que hace falta su
+      # checkout; `actions/checkout` sin `repository` trae ese repo en el
+      # commit del run. Solo cuando hay perfil: sin el, la configuracion sale
+      # integramente de los inputs y el checkout no aportaria nada.
+      - name: Checkout del consumidor
+        if: inputs.profile != ''
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Resolver perfil
+        id: profile
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/resolve-profile@v1
+        with:
+          profile-path: ${{ inputs.profile }}
+          inputs-json: ${{ toJSON(inputs) }}
+
   ci:
     name: CI
+    needs: [resolve]
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
@@ -128,7 +178,7 @@ jobs:
       - name: Validar runtime soportado
         shell: bash
         env:
-          RUNTIME: ${{ inputs.runtime }}
+          RUNTIME: ${{ fromJSON(needs.resolve.outputs.config)['runtime'] }}
         run: |
           set -euo pipefail
           case "$RUNTIME" in
@@ -149,32 +199,32 @@ jobs:
       # cache y su propio formato de version, y `uses:` no admite expresiones,
       # asi que no hay forma de elegir la action en tiempo de ejecucion.
       - name: Setup Node y dependencias
-        if: inputs.runtime == 'node'
+        if: fromJSON(needs.resolve.outputs.config)['runtime'] == 'node'
         uses: solutionserj-tech/devops-azure-framework/.github/actions/setup-node@v1
         with:
-          node-version: ${{ inputs.runtime-version }}
-          working-directory: ${{ inputs.working-directory }}
-          install-command: ${{ inputs.install-command }}
+          node-version: ${{ fromJSON(needs.resolve.outputs.config)['runtime-version'] }}
+          working-directory: ${{ fromJSON(needs.resolve.outputs.config)['working-directory'] }}
+          install-command: ${{ fromJSON(needs.resolve.outputs.config)['install-command'] }}
 
       - name: Setup Python y dependencias
-        if: inputs.runtime == 'python'
+        if: fromJSON(needs.resolve.outputs.config)['runtime'] == 'python'
         uses: solutionserj-tech/devops-azure-framework/.github/actions/setup-python@v1
         with:
-          python-version: ${{ inputs.runtime-version }}
-          working-directory: ${{ inputs.working-directory }}
-          install-command: ${{ inputs.install-command }}
-          cache-dependency-path: ${{ inputs.cache-dependency-path }}
+          python-version: ${{ fromJSON(needs.resolve.outputs.config)['runtime-version'] }}
+          working-directory: ${{ fromJSON(needs.resolve.outputs.config)['working-directory'] }}
+          install-command: ${{ fromJSON(needs.resolve.outputs.config)['install-command'] }}
+          cache-dependency-path: ${{ fromJSON(needs.resolve.outputs.config)['cache-dependency-path'] }}
 
       # Las etapas usan continue-on-error para que un unico run muestre el
       # resultado de todas ellas; el paso "result" decide el exito del job.
       - name: Lint
         id: lint
-        if: inputs.lint-command != ''
+        if: fromJSON(needs.resolve.outputs.config)['lint-command'] != ''
         continue-on-error: true
         shell: bash
-        working-directory: ${{ inputs.working-directory }}
+        working-directory: ${{ fromJSON(needs.resolve.outputs.config)['working-directory'] }}
         env:
-          CMD: ${{ inputs.lint-command }}
+          CMD: ${{ fromJSON(needs.resolve.outputs.config)['lint-command'] }}
         run: |
           set -euo pipefail
           echo "::group::$CMD"
@@ -183,12 +233,12 @@ jobs:
 
       - name: Typecheck
         id: typecheck
-        if: inputs.typecheck-command != ''
+        if: fromJSON(needs.resolve.outputs.config)['typecheck-command'] != ''
         continue-on-error: true
         shell: bash
-        working-directory: ${{ inputs.working-directory }}
+        working-directory: ${{ fromJSON(needs.resolve.outputs.config)['working-directory'] }}
         env:
-          CMD: ${{ inputs.typecheck-command }}
+          CMD: ${{ fromJSON(needs.resolve.outputs.config)['typecheck-command'] }}
         run: |
           set -euo pipefail
           echo "::group::$CMD"
@@ -197,12 +247,12 @@ jobs:
 
       - name: Build
         id: build
-        if: inputs.build-command != ''
+        if: fromJSON(needs.resolve.outputs.config)['build-command'] != ''
         continue-on-error: true
         shell: bash
-        working-directory: ${{ inputs.working-directory }}
+        working-directory: ${{ fromJSON(needs.resolve.outputs.config)['working-directory'] }}
         env:
-          CMD: ${{ inputs.build-command }}
+          CMD: ${{ fromJSON(needs.resolve.outputs.config)['build-command'] }}
         run: |
           set -euo pipefail
           echo "::group::$CMD"
@@ -211,12 +261,12 @@ jobs:
 
       - name: Pruebas unitarias
         id: unit
-        if: inputs.test-unit-command != ''
+        if: fromJSON(needs.resolve.outputs.config)['test-unit-command'] != ''
         continue-on-error: true
         shell: bash
-        working-directory: ${{ inputs.working-directory }}
+        working-directory: ${{ fromJSON(needs.resolve.outputs.config)['working-directory'] }}
         env:
-          CMD: ${{ inputs.test-unit-command }}
+          CMD: ${{ fromJSON(needs.resolve.outputs.config)['test-unit-command'] }}
         run: |
           set -euo pipefail
           echo "::group::$CMD"
@@ -225,12 +275,12 @@ jobs:
 
       - name: Pruebas de integracion
         id: integration
-        if: inputs.test-integration-command != ''
+        if: fromJSON(needs.resolve.outputs.config)['test-integration-command'] != ''
         continue-on-error: true
         shell: bash
-        working-directory: ${{ inputs.working-directory }}
+        working-directory: ${{ fromJSON(needs.resolve.outputs.config)['working-directory'] }}
         env:
-          CMD: ${{ inputs.test-integration-command }}
+          CMD: ${{ fromJSON(needs.resolve.outputs.config)['test-integration-command'] }}
         run: |
           set -euo pipefail
           echo "::group::$CMD"
@@ -239,14 +289,14 @@ jobs:
 
       - name: Cobertura
         id: coverage
-        if: inputs.min-coverage > 0
+        if: fromJSON(needs.resolve.outputs.config)['min-coverage'] > 0
         continue-on-error: true
         shell: bash
-        working-directory: ${{ inputs.working-directory }}
+        working-directory: ${{ fromJSON(needs.resolve.outputs.config)['working-directory'] }}
         env:
-          CMD: ${{ inputs.coverage-command }}
-          COVERAGE_PATH: ${{ inputs.coverage-path }}
-          MIN_COVERAGE: ${{ inputs.min-coverage }}
+          CMD: ${{ fromJSON(needs.resolve.outputs.config)['coverage-command'] }}
+          COVERAGE_PATH: ${{ fromJSON(needs.resolve.outputs.config)['coverage-path'] }}
+          MIN_COVERAGE: ${{ fromJSON(needs.resolve.outputs.config)['min-coverage'] }}
         run: |
           set -euo pipefail
           echo "::group::$CMD"
@@ -287,11 +337,11 @@ jobs:
           fi
 
       - name: Publicar cobertura como artefacto
-        if: always() && inputs.upload-coverage && inputs.min-coverage > 0
+        if: always() && inputs.upload-coverage && fromJSON(needs.resolve.outputs.config)['min-coverage'] > 0
         uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.artifact-name }}
-          path: ${{ inputs.working-directory }}/coverage
+          path: ${{ fromJSON(needs.resolve.outputs.config)['working-directory'] }}/coverage
           retention-days: 5
           if-no-files-found: ignore
 
@@ -307,7 +357,7 @@ jobs:
           INTEGRATION: ${{ steps.integration.outcome }}
           COVERAGE: ${{ steps.coverage.outcome }}
           COVERAGE_PCT: ${{ steps.coverage.outputs.pct }}
-          MIN_COVERAGE: ${{ inputs.min-coverage }}
+          MIN_COVERAGE: ${{ fromJSON(needs.resolve.outputs.config)['min-coverage'] }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail

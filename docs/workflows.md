@@ -37,6 +37,7 @@ Checkout, setup del runtime, instalación, lint, build, pruebas unitarias e inte
 
 | Input | Tipo | Req. | Default | Descripción |
 | --- | --- | --- | --- | --- |
+| `profile` | string | no | `''` | Ruta del perfil declarativo del consumidor. Vacío conserva el comportamiento anterior y todo sale de los inputs de abajo. Declarado, el perfil manda clave a clave. |
 | `runtime` | string | no | `node` | Runtime del proyecto: `node` o `python`. Decide el composite de setup y el formato de cobertura esperado. |
 | `runtime-version` | string | no | `22` | Versión del runtime. Con `python`, algo como `3.12`. |
 | `working-directory` | string | no | `.` | Raíz del proyecto dentro del repo. |
@@ -180,6 +181,7 @@ excepciones vigentes del consumidor y decide bloqueo. Es el único check que deb
 
 | Input | Tipo | Req. | Default | Descripción |
 | --- | --- | --- | --- | --- |
+| `profile` | string | no | `""` | Ruta del perfil declarativo. Declarado, `exceptions-path` sale de él. |
 | `policy-path` | string | no | `""` | Política alternativa en el consumidor. Vacío = política del framework. |
 | `exceptions-path` | string | no | `.security/exceptions.yml` | Excepciones del consumidor (opcional si no existe). |
 | `fail-on` | string | no | `""` | Sobreescribe la severidad mínima de bloqueo de la política. |
@@ -421,6 +423,45 @@ salen por defecto. Esa diferencia mide cuánto del runtime de Python es de verda
 
 En los dos casos la configuración resultante es **idéntica en las 58 claves**, comprobada
 resolviendo las dos vías y comparándolas clave a clave, no por inspección.
+
+#### También en el pull request
+
+El perfil no es solo del CD. `reusable-ci.yml` y `reusable-security-gates.yml` aceptan `profile` y
+lo resuelven con la misma composite, así que el `ci.yml` del consumidor queda así:
+
+```yaml
+  ci:
+    uses: solutionserj-tech/devops-azure-framework/.github/workflows/reusable-ci.yml@v1
+    with:
+      profile: .github/framework.yml
+      timeout-minutes: 15
+```
+
+Esto no se hizo por brevedad —en el consumidor de Node el fichero incluso crece una línea— sino
+porque **doce valores vivían dos veces en el mismo repositorio**: el runtime, su versión, los siete
+comandos, la ruta de cobertura, el umbral y la ruta de excepciones estaban en el perfil *y* en el
+`with:` de `ci.yml`, con las cadenas copiadas y nada que las mantuviera en sintonía. Cambiar
+`pytest tests/unit` en uno y no en el otro dejaba el PR probando una cosa y el despliegue
+construyendo otra, los dos en verde (D-051).
+
+| Consumidor | Inputs a mano en `ci.yml` | `ci.yml` |
+| --- | --- | --- |
+| `mibanco-challenge-api` (Node) | 40 → **29** | 94 → 95 líneas |
+| `mibanco-challenge-api-py` (Python) | 40 → **29** | 105 → 98 líneas |
+
+Los 29 que quedan son los de SAST, SCA y secretos, que **no** estaban duplicados y no pueden entrar
+en el perfil sin romper CON-13: el orquestador no encadena esos tres controles, así que no hay nada
+que reenvíe sus claves. Queda abierto en P-021.
+
+La resolución vive en un job aparte **dentro** de `reusable-ci.yml`, no en el del consumidor, y el
+motivo no es estético. `config = { ...inputs }` solo sobrescribe lo que el perfil declara, de modo
+que un `prepare` en el consumidor —cuyo `inputs-json` estaría vacío— resolvería a vacío toda clave
+que el perfil no diga, y vacío **omite el paso**. El perfil de Node no declara `install`, `lint`,
+`build` ni las pruebas, así que ese camino habría apagado esos pasos en silencio. Resuelto dentro
+del reusable, lo que el perfil no diga cae a los defaults del propio workflow y se sigue
+ejecutando: degrada hacia lo seguro. La contrapartida, que conviene saber: tras esto el repositorio
+del consumidor de Node ya no menciona `npm run lint` en ningún sitio —sale del default documentado
+aquí—, igual que ya ocurría en su ruta de CD.
 
 El motivo no es la longitud. `workflow_call` solo comprueba tipo y obligatoriedad, nunca coherencia:
 un `replicas: 0`, un `health-path` sin barra inicial o un `cpu-request` mayor que el `cpu-limit`

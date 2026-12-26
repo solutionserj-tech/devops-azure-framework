@@ -7,6 +7,15 @@ name: Reusable Security Gates
 on:
   workflow_call:
     inputs:
+      profile:
+        description: >-
+          Ruta del perfil declarativo del consumidor. Vacio conserva el
+          comportamiento anterior y `exceptions-path` sale del input de abajo.
+          Declarado, lo manda el perfil, para que la ruta de excepciones no
+          viva a la vez en el perfil y en el `with:` de `ci.yml` (D-051).
+        type: string
+        required: false
+        default: ''
       policy-path:
         description: Politica alternativa dentro del consumidor. Vacio usa la del framework.
         type: string
@@ -97,6 +106,17 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      # Como paso y no como job aparte: el unico paso incondicional de este job
+      # -la publicacion del reporte del gate- no lee la configuracion, de modo
+      # que un perfil invalido no puede convertirse aqui en un error de
+      # expresion. En `reusable-ci.yml` si podia, y por eso alli va en un job.
+      - name: Resolver perfil
+        id: profile
+        uses: solutionserj-tech/devops-azure-framework/.github/actions/resolve-profile@v1
+        with:
+          profile-path: ${{ inputs.profile }}
+          inputs-json: ${{ toJSON(inputs) }}
+
       - name: Descargar reportes del run
         uses: actions/download-artifact@v8
         with:
@@ -138,7 +158,7 @@ jobs:
         with:
           reports-dir: reports
           policy-path: ${{ inputs.policy-path }}
-          exceptions-path: ${{ inputs.exceptions-path }}
+          exceptions-path: ${{ fromJSON(steps.profile.outputs.config)['exceptions-path'] }}
           fail-on: ${{ inputs.fail-on }}
           fail-build: ${{ inputs.fail-build }}
           output-json: gate-report.json

@@ -1,8 +1,21 @@
 # `resolve-profile`
 
 Lee el **perfil declarativo** del repositorio consumidor, lo valida entero y
-devuelve la configuración que `reusable-release.yml` reenvía a sus cuatro
-etapas.
+devuelve la configuración resuelta.
+
+La invocan tres workflows, y conviene saber dónde para leer bien lo de abajo:
+
+| Quién | Dónde | Qué toma del perfil |
+| --- | --- | --- |
+| `reusable-release.yml` | job `prepare` | Las 48 claves, que reenvía a sus cuatro etapas |
+| `reusable-ci.yml` | job `resolve` | Las 13 de runtime, cobertura y umbral |
+| `reusable-security-gates.yml` | paso del job `gates` | `checks.exceptions-path` |
+
+Los dos últimos entraron con D-051, para que el `ci.yml` del consumidor dejara
+de repetir a mano lo que su perfil ya dice. Lo que el perfil **no** cubre son
+los inputs propios de SAST, SCA y escaneo de secretos: no pueden entrar en
+`SPEC` sin romper CON-13, porque el orquestador no encadena esos controles y no
+hay nada que reenvíe sus claves. Queda abierto en P-021.
 
 ## Por qué existe
 
