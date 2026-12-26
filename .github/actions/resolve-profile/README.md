@@ -74,7 +74,7 @@ Las **48 claves de forma** de la aplicación: cómo se construye, qué expone, q
 recursos pide, qué comprobaciones pasa. La especificación completa es la tabla
 `SPEC` de [`resolve.mjs`](resolve.mjs), y `scripts/validate-contracts.mjs`
 comprueba en cada PR que esa tabla y lo que el orquestador reenvía no se
-separen (invariante 8).
+separen (CON-13).
 
 Lo que **no** cubre, y sigue viniendo del `with:`, son las coordenadas de
 invocación: `acr-name`, `environment`, `aks-cluster`, `resource-group`,

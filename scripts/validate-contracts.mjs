@@ -1,18 +1,29 @@
 #!/usr/bin/env node
 /**
- * Verificacion de contrato del framework. Falla si:
- *  - un reusable workflow no se dispara exclusivamente por workflow_call
- *  - un reusable workflow no esta documentado en docs/workflows.md
- *  - un job carece de timeout-minutes o de bloque permissions
- *  - un reusable workflow se ubica en un subdirectorio de .github/workflows
- *  - una composite action carece de README
- *  - el nombre de un artefacto no casa con lo que el gate consolida
- *  - una plantilla de referencia usa una variable que el despliegue no sustituye
- *  - un check requerido por la proteccion de rama no existe o no corre en pull request
- *  - una composite usa una action de terceros que dependabot.yml no vigila
- *  - una misma action de terceros convive en dos versiones mayores distintas
- *  - la especificacion del perfil y lo que el orquestador reenvia se separan
- *  - la documentacion declara mal cuantas referencias `@v1` a composites hay
+ * Verificacion de contrato del framework.
+ *
+ * Cada comprobacion se identifica por su ID del catalogo de pruebas
+ * (docs/pruebas.md, nivel N2), y ese ID es el unico nombre que tiene: no hay una
+ * numeracion propia de este fichero. Los bloques no aparecen en orden numerico
+ * porque el orden lo manda la dependencia entre ellos, no el catalogo; CON-15
+ * comprueba que las dos listas no se separen.
+ *
+ * Falla si:
+ *  - CON-01  un reusable workflow se ubica en un subdirectorio de .github/workflows
+ *  - CON-02  el nombre de un artefacto no casa con lo que el gate consolida
+ *  - CON-03  un reusable workflow no se dispara exclusivamente por workflow_call
+ *  - CON-04  un reusable workflow no esta documentado en docs/workflows.md
+ *  - CON-05  un job carece de timeout-minutes o de bloque permissions
+ *  - CON-06  una composite action carece de README
+ *  - CON-07  una plantilla de referencia usa una variable que el despliegue no sustituye
+ *  - CON-08  un check requerido por la proteccion de rama no existe o no corre en pull request
+ *  - CON-09  una composite usa una action de terceros que dependabot.yml no vigila
+ *  - CON-10  una misma action de terceros convive en dos versiones mayores distintas
+ *  - CON-13  la especificacion del perfil y lo que el orquestador reenvia se separan
+ *  - CON-14  la documentacion declara mal cuantas referencias `@v1` a composites hay
+ *  - CON-15  el catalogo y este fichero no declaran las mismas comprobaciones
+ *
+ * CON-11 y CON-12 estan en el catalogo como pendientes y no se comprueban aqui.
  */
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,7 +39,7 @@ function fail(file, message) {
   errors.push(`${file}: ${message}`);
 }
 
-// 1. Ningun workflow puede vivir en un subdirectorio: GitHub los rechaza.
+// CON-01. Ningun workflow puede vivir en un subdirectorio: GitHub los rechaza.
 for (const entry of readdirSync(WORKFLOW_DIR)) {
   if (statSync(join(WORKFLOW_DIR, entry)).isDirectory()) {
     fail(join(WORKFLOW_DIR, entry), 'los subdirectorios de .github/workflows no son referenciables por GitHub Actions');
@@ -50,6 +61,8 @@ for (const file of workflows) {
   if (isReusable) {
     checked.push(file);
 
+    // CON-03. Un reusable solo puede dispararse por workflow_call: un `push` anadido
+    //         por descuido haria que el framework se ejecute a si mismo.
     if (!/^\s{2}workflow_call:/m.test(content)) {
       fail(path, 'un reusable workflow debe declarar `on: workflow_call`');
     }
@@ -58,6 +71,7 @@ for (const file of workflows) {
         fail(path, `un reusable workflow no debe dispararse por \`${trigger}\``);
       }
     }
+    // CON-04. Anadir un reusable sin documentarlo rompe el build a proposito.
     if (!docs.includes(file)) {
       fail(path, `no esta documentado en ${DOCS}`);
     }
@@ -67,13 +81,15 @@ for (const file of workflows) {
   const timeoutCount = (content.match(/^ {4}timeout-minutes:/gm) ?? []).length;
   const permissionsCount = (content.match(/^ {4}permissions:/gm) ?? []).length;
 
+  // CON-05. Un job sin timeout puede colgarse seis horas; uno sin `permissions`
+  //         hereda los del llamante, que es justo lo que no debe pasar.
   if (jobCount > 0) {
     if (timeoutCount === 0) fail(path, 'ningun job declara timeout-minutes');
     if (permissionsCount === 0) fail(path, 'ningun job declara permissions');
   }
 }
 
-// 2. Los nombres de artefacto tienen que casar con el patron que consolida el gate.
+// CON-02. Los nombres de artefacto tienen que casar con el patron que consolida el gate.
 //    El gate descarga por patron, no por nombre: un artefacto que no casa no llega, y un
 //    control sin reporte se trata como no ejecutado y bloquea. Al reves, un artefacto pesado
 //    que si case se descargaria en cada gate sin servir para nada.
@@ -134,7 +150,7 @@ if (existsSync(GATE_WORKFLOW)) {
   }
 }
 
-// 3. Las plantillas de referencia solo pueden usar variables que el despliegue sustituye.
+// CON-07. Las plantillas de referencia solo pueden usar variables que el despliegue sustituye.
 //    `manifests-path` las aplica tras pasarlas por envsubst con una lista explicita. Una
 //    variable fuera de esa lista llega literal al cluster: `name: ${APP_NAME}` no es un
 //    nombre valido y `kubectl apply` falla. Las marcas que el consumidor renombra a mano
@@ -166,7 +182,7 @@ if (existsSync(REFERENCE_TEMPLATES) && existsSync(DEPLOY_WORKFLOW)) {
   }
 }
 
-// 5. Los contextos de la proteccion de rama tienen que existir y correr en pull request.
+// CON-08. Los contextos de la proteccion de rama tienen que existir y correr en pull request.
 //    Un contexto mal escrito no da error al aplicarlo: GitHub acepta cualquier cadena y deja el
 //    PR esperando un check que nunca llega, y deshacerlo exige volver a Settings. Esto ya paso
 //    dos veces en este repositorio: nombres cortos inventados (`ci`, `sast`, `sca`, `secrets`,
@@ -245,7 +261,7 @@ for (const [payload, ownWorkflow] of Object.entries(PROTECTION)) {
   }
 }
 
-// 4. Toda composite action debe estar documentada con su README.
+// CON-06. Toda composite action debe estar documentada con su README.
 if (existsSync(ACTIONS_DIR)) {
   for (const action of readdirSync(ACTIONS_DIR)) {
     const dir = join(ACTIONS_DIR, action);
@@ -256,7 +272,7 @@ if (existsSync(ACTIONS_DIR)) {
   }
 }
 
-// 6. Una composite que referencia una action de terceros tiene que estar en dependabot.yml.
+// CON-09. Una composite que referencia una action de terceros tiene que estar en dependabot.yml.
 //    Dependabot necesita UNA entrada por directorio: `directory: /` solo mira
 //    `.github/workflows/`, y el manifiesto de una composite vive en
 //    `.github/actions/<nombre>/action.yml`, fuera de ese arbol. El punto ciego importa mas que
@@ -293,7 +309,7 @@ if (!existsSync(DEPENDABOT)) {
   }
 }
 
-// 7. Una misma action de terceros tiene que usar el mismo mayor en todos los ficheros.
+// CON-10. Una misma action de terceros tiene que usar el mismo mayor en todos los ficheros.
 //    El framework referencia varias desde mas de un sitio: `setup-node` esta en
 //    framework-checks.yml y en su composite, `upload-artifact` en siete workflows,
 //    `codeql-action` en cuatro invocaciones repartidas entre SAST y SCA. Dependabot abre un
@@ -335,7 +351,7 @@ for (const [repo, porMajor] of majors) {
     + 'otro deja el CI del framework probando con una version y el consumidor ejecutando otra');
 }
 
-// 8. La especificacion del perfil y lo que el orquestador reenvia no pueden separarse.
+// CON-13. La especificacion del perfil y lo que el orquestador reenvia no pueden separarse.
 //    El perfil declarativo (P-018) existe para que la forma de la aplicacion se pueda
 //    comprobar entera antes de construir nada. Eso solo se sostiene si la tabla SPEC de
 //    `resolve-profile` cubre exactamente los valores de forma que `reusable-release.yml`
@@ -344,7 +360,7 @@ for (const [repo, porMajor] of majors) {
 //    anadirlo a SPEC deja un valor que el perfil no puede expresar —y el consumidor
 //    migrado no tiene como darlo—; al reves, una clave de SPEC que nadie reenvia es una
 //    promesa del README que no llega a ninguna parte. Ninguna de las dos da error hoy.
-//    Es la misma clase de fallo que el invariante 2: dos sitios que tienen que coincidir
+//    Es la misma clase de fallo que CON-02: dos sitios que tienen que coincidir
 //    y ningun mecanismo que lo exija.
 const RELEASE = join(WORKFLOW_DIR, 'reusable-release.yml');
 const SPEC_FILE = join(ACTIONS_DIR, 'resolve-profile', 'resolve.mjs');
@@ -371,7 +387,7 @@ if (existsSync(RELEASE) && existsSync(SPEC_FILE)) {
   );
 
   if (specKeys.size === 0) {
-    fail(SPEC_FILE, 'no se pudo leer ninguna clave de SPEC; el invariante 8 quedaria sin comprobar');
+    fail(SPEC_FILE, 'no se pudo leer ninguna clave de SPEC; CON-13 quedaria sin comprobar');
   }
 
   for (const key of specKeys) {
@@ -396,7 +412,7 @@ if (existsSync(RELEASE) && existsSync(SPEC_FILE)) {
   checked.push(`${SPEC_FILE} <-> ${RELEASE} (${specKeys.size} claves de perfil)`);
 }
 
-// 9. El numero de referencias `@v1` que la documentacion declara tiene que ser el real.
+// CON-14. El numero de referencias `@v1` que la documentacion declara tiene que ser el real.
 //    Ese numero es la medida de R-015: cuantas referencias NO se congelan cuando un
 //    consumidor fija el framework a un SHA. Cada composite nueva lo incrementa y nadie
 //    se acuerda de los cinco sitios que lo citan, asi que se queda corto solo, y un
@@ -468,6 +484,49 @@ if (refsReales > 0 && citas === 0) {
     + `(son ${refsReales}): R-015 se queda sin su medida`);
 }
 checked.push(`referencias @v1 a composites (${refsReales}, citada en ${citas} sitios)`);
+
+// CON-15. El catalogo y este fichero tienen que declarar las mismas comprobaciones.
+//         Es la comprobacion que sostiene a las otras catorce. Durante un tiempo hubo
+//         tres formas de contarlas conviviendo —nueve bloques numerados aqui, doce
+//         condiciones en la cabecera y doce filas en el catalogo— y ninguna coincidia
+//         con las otras: CON-13 entro en el codigo sin llegar al catalogo, y la
+//         documentacion cito «siete», «ocho» y «diez» invariantes en sitios distintos.
+//         Un catalogo que promete una comprobacion que no existe es peor que no tenerlo,
+//         porque se lee como garantia. Se compara en las dos direcciones.
+const CATALOGO = join('docs', 'pruebas.md');
+if (existsSync(CATALOGO)) {
+  const propio = readFileSync('scripts/validate-contracts.mjs', 'utf8');
+  const enCodigo = new Set([...propio.matchAll(/^\s*\/\/ (CON-\d+)\./gm)].map((m) => m[1]));
+
+  const catalogo = readFileSync(CATALOGO, 'utf8');
+  const implementadas = new Set(
+    [...catalogo.matchAll(/^\| \u2705 (CON-\d+) \|/gm)].map((m) => m[1]),
+  );
+  const pendientes = new Set(
+    [...catalogo.matchAll(/^\| \u2b1c (CON-\d+) \|/gm)].map((m) => m[1]),
+  );
+
+  if (implementadas.size === 0) {
+    fail(CATALOGO, 'no se pudo leer ninguna fila CON del catalogo; CON-15 quedaria sin comprobar');
+  }
+
+  for (const id of implementadas) {
+    if (!enCodigo.has(id)) {
+      fail(CATALOGO, `${id} figura como comprobada y este fichero no la implementa: el catalogo `
+        + 'promete una garantia que no existe');
+    }
+  }
+  for (const id of enCodigo) {
+    if (pendientes.has(id)) {
+      fail(CATALOGO, `${id} esta implementada aqui y el catalogo la marca como pendiente`);
+    } else if (!implementadas.has(id)) {
+      fail(CATALOGO, `${id} se comprueba aqui y no esta en el catalogo: una garantia real que `
+        + 'nadie sabe que tiene');
+    }
+  }
+  checked.push(`${CATALOGO} <-> este fichero (${enCodigo.size} comprobaciones, `
+    + `${pendientes.size} pendientes)`);
+}
 
 if (errors.length > 0) {
   console.error('Validacion de contratos FALLIDA:\n');
