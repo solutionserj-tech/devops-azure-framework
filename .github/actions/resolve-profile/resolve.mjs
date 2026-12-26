@@ -33,7 +33,7 @@ const PROFILE_VERSION = 1;
 // --- Especificacion del perfil ---------------------------------------------
 // Cada entrada ata una ruta del perfil al input del orquestador que alimenta.
 // `scripts/validate-contracts.mjs` comprueba que esta tabla y lo que el
-// orquestador reenvia no se separen (invariante 8): una sin la otra es un
+// orquestador reenvia no se separen (CON-13): una sin la otra es un
 // input que el perfil no puede expresar, o una clave del perfil que no llega
 // a ninguna parte.
 const SPEC = [

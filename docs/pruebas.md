@@ -107,9 +107,9 @@ exactamente lo de antes.
 
 | ID | Qué comprueba | Si falla / por qué no está cubierto |
 | --- | --- | --- |
-| ⬜ UNI-47 | **Nadie comprueba el perfil de un consumidor hasta que su CD se ejecuta** | `validate-contracts.mjs` corre en el framework y no ve los repositorios consumidores, así que el octavo invariante protege la especificación, no los perfiles reales. Un `profile-check` invocable desde el CI del consumidor —el mismo `resolve.mjs`, sin construir nada— adelantaría el fallo del push a `main` al pull request. Registrado como R-026 |
+| ⬜ UNI-47 | **Nadie comprueba el perfil de un consumidor hasta que su CD se ejecuta** | `validate-contracts.mjs` corre en el framework y no ve los repositorios consumidores, así que CON-13 protege la especificación, no los perfiles reales. Un `profile-check` invocable desde el CI del consumidor —el mismo `resolve.mjs`, sin construir nada— adelantaría el fallo del push a `main` al pull request. Registrado como R-026 |
 | ⬜ UNI-14 | **Un reporte presente pero con esquema desconocido no puede dar verde** —en `fromTrivy`, `fromGitleaks` y `fromSarif` | El hueco más serio del catálogo, hoy reducido a tres de los cuatro parsers. `controlsSeen` registra el control **por nombre de fichero**, y esos tres devuelven `[]` ante una forma que no entienden: `fromTrivy` lee `doc.Results[].Vulnerabilities[]`, `fromGitleaks` exige un array, `fromSarif` lee `doc.runs`. Si una herramienta cambia su JSON, el gate ve cero hallazgos, da el control por ejecutado y **pasa**. El diseño *fail-closed* cubre el reporte ausente, no el ilegible. `fromZap` ya no lo hereda: registra el error de configuración y está cubierto por UNI-23, que es exactamente la forma que les falta a los otros tres. El caso: una fixture con `{}` y otra con claves renombradas deben terminar en error de configuración, no en cero hallazgos |
-| ⬜ UNI-15 | `validate-contracts.mjs` no tiene pruebas | Es quien decide si el framework es coherente consigo mismo —diez invariantes— y nadie comprueba que **detecte** las violaciones. Hoy solo sabemos que no se queja del repositorio actual |
+| ⬜ UNI-15 | `validate-contracts.mjs` no tiene pruebas | Es quien decide si el framework es coherente consigo mismo —trece invariantes— y nadie comprueba que **detecte** las violaciones. Hoy solo sabemos que no se queja del repositorio actual |
 | ⬜ UNI-16 | `verify-rendered-manifests.py` no tiene pruebas | Se le pasa la salida real de la action y pasa. Nadie comprueba que **rechace** un manifiesto relajado. Mientras no exista, su verde significa «el script corrió», no «el endurecimiento está» |
 | ⬜ UNI-17 | `check-tool-pins.py` no tiene pruebas | Compara versiones fijadas con las últimas releases. Un error de comparación semántica deja pines viejos pasando por actuales |
 | ⬜ UNI-18 | `validate-yaml.py` no tiene pruebas | El más barato de cubrir: un fichero roto a propósito debe hacerlo salir con código distinto de 0 |
@@ -122,7 +122,7 @@ Responde: *¿las piezas encajan entre sí?* No ejecuta los workflows: los lee y 
 cruzan ficheros. Es el nivel que atrapa lo que ningún linter ve porque cada fichero, por separado, está
 bien.
 
-`node scripts/validate-contracts.mjs` — 10 invariantes sobre 10 workflows reusables.
+`node scripts/validate-contracts.mjs` — trece invariantes sobre 10 workflows reusables y 9 composites, nombradas con el ID de este catálogo.
 
 | ID | Qué comprueba | Si falla |
 | --- | --- | --- |
@@ -136,6 +136,9 @@ bien.
 | ✅ CON-08 | Los checks requeridos por la protección de rama existen y corren en `pull_request` | Un check requerido que no existe deja el PR **bloqueado para siempre**, esperando algo que nunca llegará |
 | ✅ CON-09 | Toda action de terceros usada por una composite está vigilada por `dependabot.yml` | Hace falta **una entrada por directorio**: `directory: /` no cubre `.github/actions/*` |
 | ✅ CON-10 | Una misma action de terceros no convive en dos versiones mayores | Dos mayores conviviendo significa que un bump se aplicó a medias |
+| ✅ CON-13 | **La especificación del perfil y lo que el orquestador reenvía no se separan** | Una clave de `SPEC` que nadie reenvía es una promesa del README que no llega a ninguna parte; un valor de forma reenviado sin clave de perfil no se puede expresar, y el consumidor migrado no tiene cómo darlo. Se comprueba en las dos direcciones (D-048) |
+| ✅ CON-14 | **El número de referencias `@v1` a composites que la documentación declara es el real** | Ese número es la medida de R-015: cuántas referencias **no** se congelan al fijar un SHA. Cada composite nueva lo incrementa y nadie actualiza los cinco sitios que lo citan, así que se queda corto solo y el riesgo parece menor. Ya pasó: tres documentos decían «trece» y dos «catorce» cuando eran quince |
+| ✅ CON-15 | **El catálogo y `validate-contracts.mjs` declaran las mismas comprobaciones** | Es la comprobación que sostiene a las otras catorce. Llegó a haber tres formas de contarlas conviviendo —nueve bloques numerados en el código, doce condiciones en su cabecera y doce filas aquí— y ninguna coincidía: CON-13 entró en el código sin llegar al catálogo. Un catálogo que promete una garantía inexistente es peor que no tenerlo, porque se lee como garantía. Se compara en las dos direcciones (D-050) |
 | ⬜ CON-11 | Los `inputs` que un reusable declara son los que el consumidor de ejemplo pasa | Hoy un input renombrado se descubre en el run del consumidor. Comparar las claves declaradas con las usadas en `docs/examples/` lo adelantaría a este nivel |
 | ⬜ CON-12 | Todo `secrets:` declarado como `required: true` aparece en la documentación | Un secreto obligatorio no documentado da un fallo de autenticación que no dice que falta un secreto |
 
@@ -172,7 +175,7 @@ justo lo que no debe llegar a `main`.
 | --- | --- | --- | --- |
 | ✅ INT-01 | Un bump de action se valida **ejecutándolo**, no leyéndolo | Rama de prueba en el consumidor fijada al SHA del framework (D-038) | Así se validaron `checkout@v7`, `setup-node@v7`, `upload-artifact@v7`, `codeql-action@v4` y `download-artifact@v8` |
 | ✅ INT-02 | El gate bloquea de verdad un PR | PR de demostración con un secreto inyectado (P-006) | Resultaron cuatro runs y no dos: borrar el fichero en un commit posterior deja el PR en rojo igual, porque el escaneo lee el rango `base..head` y el secreto sigue en el historial |
-| ⚠️ INT-03 | **Fijar el framework a un SHA congela las composite actions** | — | **No se cumple, y está registrado**: las composites se referencian con `@v1` fijo —trece referencias— y `uses:` no admite expresiones (R-015, P-011). Un consumidor que fije un SHA congela los workflows pero no las composites |
+| ⚠️ INT-03 | **Fijar el framework a un SHA congela las composite actions** | — | **No se cumple, y está registrado**: las composites se referencian con `@v1` fijo —quince referencias— y `uses:` no admite expresiones (R-015, P-011). Un consumidor que fije un SHA congela los workflows pero no las composites |
 | ⬜ INT-04 | Un input renombrado en el productor rompe al consumidor de forma legible | Renombrar un input en una rama y lanzar el consumidor contra ese SHA | Hoy el error es `Invalid workflow file`, sin decir qué input sobra |
 | ⬜ INT-05 | Mover el tag `v1` entrega los cambios, y no moverlo no entrega nada | Comprobar que el consumidor recibe lo esperado antes y después de mover el alias | Es la causa de confusión más repetida del repositorio: **mergear a `main` no entrega nada** (R-005, R-010, D-024) |
 
