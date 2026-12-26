@@ -12,6 +12,7 @@
  *  - una composite usa una action de terceros que dependabot.yml no vigila
  *  - una misma action de terceros convive en dos versiones mayores distintas
  *  - la especificacion del perfil y lo que el orquestador reenvia se separan
+ *  - la documentacion declara mal cuantas referencias `@v1` a composites hay
  */
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -394,6 +395,79 @@ if (existsSync(RELEASE) && existsSync(SPEC_FILE)) {
   }
   checked.push(`${SPEC_FILE} <-> ${RELEASE} (${specKeys.size} claves de perfil)`);
 }
+
+// 9. El numero de referencias `@v1` que la documentacion declara tiene que ser el real.
+//    Ese numero es la medida de R-015: cuantas referencias NO se congelan cuando un
+//    consumidor fija el framework a un SHA. Cada composite nueva lo incrementa y nadie
+//    se acuerda de los cinco sitios que lo citan, asi que se queda corto solo, y un
+//    riesgo que se cita con una cifra menor de la real parece mas pequeno de lo que es.
+//    Ya paso dos veces: el repositorio llego a tener tres documentos diciendo "trece" y
+//    dos diciendo "catorce" cuando eran quince. Se comprueba contando los `uses:` de los
+//    YAML ejecutables —los README de las composites llevan ejemplos con `@v1` que no son
+//    referencias reales— contra cada cifra escrita junto a la palabra "referencias" en
+//    una linea que hable de `@v1`.
+const NUMEROS = ['cero', 'una', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho',
+  'nueve', 'diez', 'once', 'doce', 'trece', 'catorce', 'quince', 'dieciseis', 'diecisiete',
+  'dieciocho', 'diecinueve', 'veinte', 'veintiuna', 'veintidos', 'veintitres', 'veinticuatro',
+  'veinticinco', 'veintiseis', 'veintisiete', 'veintiocho', 'veintinueve', 'treinta'];
+
+function sinTildes(s) {
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+// Las referencias de verdad: solo `uses:` de workflows y de action.yml de composites.
+//    `uses:` tiene que estar en posicion de clave YAML: anclado a principio de linea y no
+//    detras de un `#`, porque una referencia comentada no se ejecuta y no cuenta.
+const REF_RE = /^\s*uses:\s*solutionserj-tech\/devops-azure-framework\/\.github\/actions\/[^@\s]+@v1/gm;
+function contarRefs(contenido) {
+  return (contenido.match(REF_RE) ?? []).length;
+}
+let refsReales = 0;
+for (const file of workflows) {
+  refsReales += contarRefs(readFileSync(join(WORKFLOW_DIR, file), 'utf8'));
+}
+for (const dir of readdirSync(ACTIONS_DIR)) {
+  const manifest = join(ACTIONS_DIR, dir, 'action.yml');
+  if (existsSync(manifest)) {
+    refsReales += contarRefs(readFileSync(manifest, 'utf8'));
+  }
+}
+
+// Los documentos que citan ese numero.
+const DOCS_DIR = 'docs';
+const markdown = ['DECISIONS.md'];
+if (existsSync(DOCS_DIR)) {
+  for (const f of readdirSync(DOCS_DIR)) {
+    if (f.endsWith('.md')) markdown.push(join(DOCS_DIR, f));
+  }
+}
+
+let citas = 0;
+for (const path of markdown) {
+  if (!existsSync(path)) continue;
+  const lineas = readFileSync(path, 'utf8').split('\n');
+  lineas.forEach((linea, i) => {
+    if (!linea.includes('@v1')) return;
+    const palabras = `(?:${NUMEROS.join('|')}|\\d+)`;
+    const re = new RegExp(`(${palabras})\\s+referencias`, 'gi');
+    for (const m of sinTildes(linea).matchAll(re)) {
+      const escrito = m[1].toLowerCase();
+      const valor = /^\d+$/.test(escrito) ? Number(escrito) : NUMEROS.indexOf(escrito);
+      citas += 1;
+      if (valor !== refsReales) {
+        fail(`${path}:${i + 1}`, `declara \`${escrito} referencias\` \`@v1\` a composites y hay `
+          + `${refsReales}: esa cifra es la medida de R-015 y quedarse corto hace parecer el `
+          + 'riesgo menor de lo que es');
+      }
+    }
+  });
+}
+
+if (refsReales > 0 && citas === 0) {
+  fail('DECISIONS.md', `ningun documento declara cuantas referencias \`@v1\` a composites hay `
+    + `(son ${refsReales}): R-015 se queda sin su medida`);
+}
+checked.push(`referencias @v1 a composites (${refsReales}, citada en ${citas} sitios)`);
 
 if (errors.length > 0) {
   console.error('Validacion de contratos FALLIDA:\n');
