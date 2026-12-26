@@ -22,6 +22,7 @@
  *  - CON-13  la especificacion del perfil y lo que el orquestador reenvia se separan
  *  - CON-14  la documentacion declara mal cuantas referencias `@v1` a composites hay
  *  - CON-15  el catalogo y este fichero no declaran las mismas comprobaciones
+ *  - CON-16  un reusable lee una clave de configuracion que SPEC no declara
  *
  * CON-11 y CON-12 estan en el catalogo como pendientes y no se comprueban aqui.
  */
@@ -484,6 +485,51 @@ if (refsReales > 0 && citas === 0) {
     + `(son ${refsReales}): R-015 se queda sin su medida`);
 }
 checked.push(`referencias @v1 a composites (${refsReales}, citada en ${citas} sitios)`);
+
+// CON-16. Toda clave de configuracion que un reusable lee tiene que existir en SPEC.
+//    CON-13 ata SPEC con el orquestador, que era el unico que resolvia el perfil. Desde
+//    D-051 tambien lo resuelven `reusable-ci.yml` y `reusable-security-gates.yml`, y esas
+//    lecturas son cadenas de texto dentro de una expresion: nadie rechaza
+//    `['instal-command']`, ni el YAML ni `workflow_call`. Una errata asi se resuelve a
+//    vacio en tiempo de ejecucion, y como el reusable documenta que vacio omite el paso,
+//    el resultado no es un fallo sino un lint o unas pruebas que dejan de ejecutarse sin
+//    que nada se queje: verde por ausencia, que es el modo de fallo que este repositorio
+//    mas se ha empenado en no tener. Ademas, un fichero que lee la configuracion y no la
+//    resuelve es un `fromJSON('')` garantizado.
+if (existsSync(SPEC_FILE)) {
+  const specTexto = readFileSync(SPEC_FILE, 'utf8');
+  const clavesDeSpec = new Set(
+    [...specTexto.matchAll(/^\s*\['[a-z0-9.-]+',\s*'([a-z0-9-]+)',/gm)].map((m) => m[1]),
+  );
+  const LECTURA = /fromJSON\((?:needs|steps)\.[A-Za-z0-9_-]+\.outputs\.config\)\['([a-z0-9-]+)'\]/g;
+  let lecturas = 0;
+  let ficheros = 0;
+
+  if (clavesDeSpec.size === 0) {
+    fail(SPEC_FILE, 'no se pudo leer ninguna clave de SPEC; CON-16 quedaria sin comprobar');
+  }
+
+  for (const nombre of workflows) {
+    const ruta = join(WORKFLOW_DIR, nombre);
+    const texto = readFileSync(ruta, 'utf8');
+    const claves = [...texto.matchAll(LECTURA)].map((m) => m[1]);
+    if (claves.length === 0) continue;
+    ficheros += 1;
+    lecturas += claves.length;
+
+    if (!texto.includes('.github/actions/resolve-profile@')) {
+      fail(ruta, 'lee la configuracion del perfil y no invoca `resolve-profile`: '
+        + 'la expresion se evaluaria sobre una cadena vacia y el run moriria ahi');
+    }
+    for (const clave of new Set(claves)) {
+      if (!clavesDeSpec.has(clave)) {
+        fail(ruta, `lee \`${clave}\` de la configuracion y SPEC no la declara: `
+          + 'una errata aqui no falla, se resuelve a vacio, y vacio significa omitir el paso');
+      }
+    }
+  }
+  checked.push(`claves de configuracion leidas en ${ficheros} workflows (${lecturas} lecturas)`);
+}
 
 // CON-15. El catalogo y este fichero tienen que declarar las mismas comprobaciones.
 //         Es la comprobacion que sostiene a las otras catorce. Durante un tiempo hubo
