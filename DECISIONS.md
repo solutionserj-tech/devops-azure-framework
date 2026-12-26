@@ -4,7 +4,7 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 
 ## Versión publicada
 
-**`v1` → `v1.10.0`** (commit `9105785`, 2026-12-23). Al día: `git diff --name-only v1 origin/main -- '.github/workflows/reusable-*.yml' '.github/actions/' 'policies/'` sale vacío. El filtro no es `.github/workflows/` entero porque ahí viven también `framework-checks.yml` y `tool-pins-check.yml`, que son la CI propia y no los invoca nadie.
+**`v1` → `v1.11.0`** (commit `e6e5444`, 2026-12-25). Al día: `git diff --name-only v1 origin/main -- '.github/workflows/reusable-*.yml' '.github/actions/' 'policies/'` sale vacío. El filtro no es `.github/workflows/` entero porque ahí viven también `framework-checks.yml` y `tool-pins-check.yml`, que son la CI propia y no los invoca nadie.
 
 Aquí ya no se escribe **cuántos** commits hay. Ese número se quedaba desfasado en el mismo commit que lo escribía —el propio PR que lo actualizaba era un commit más—, hubo que corregirlo en el #25 y en el #26, y volvía a estar mal al escribir esto. Además no respondía a la pregunta: lo que decide si hay que mover el tag es el diff sobre las rutas consumibles, no el recuento. Ahora lo comprueba `framework-checks.yml` en cada ejecución y lo deja escrito en el resumen del job, avisando cuando `v1` se queda atrás. Un dato que se calcula no se desfasa.
 
@@ -12,15 +12,20 @@ Se registra aquí porque en este repositorio **mergear a `main` no entrega nada*
 usan `@v1`, un alias móvil que se resuelve al arrancar el workflow, así que lo que publica es mover
 ese tag (R-005, R-010, D-024). Sin este dato, leer el historial de `main` no dice qué está vivo.
 
-El detalle de cada versión está en los propios tags —`git tag -n30 v1.10.0`— y no se duplica aquí.
-Lo que sí conviene saber de la última: `v1.10.0` **sí cambia cosas consumibles**, y son seis
-ficheros —la composite `security-gate` entera (`README.md`, `action.yml` y `gate.mjs`),
-`reusable-docker-build.yml`, `reusable-release.yml` y `policies/security-policy.yml`—. Es D-046: el
-control dinámico. El tag se movió el 2026-12-23, después de mergear el #33.
+El detalle de cada versión está en los propios tags —`git tag -n30 v1.11.0`— y no se duplica aquí.
+Lo que sí conviene saber de la última: `v1.11.0` **sí cambia cosas consumibles**, y son cuatro
+ficheros —la composite `resolve-profile` entera (`README.md`, `action.yml` y `resolve.mjs`) y
+`reusable-release.yml`—. Es D-048: el perfil declarativo. El tag se movió el 2026-12-25, después de
+mergear el #35 y el #36. Entre `v1.10.0` y este tag también se mergearon cambios que **no** son
+consumibles —`DECISIONS.md`, cuatro documentos de `docs/`, `scripts/validate-contracts.mjs` y las
+pruebas—, y por eso no cuentan para la versión: un consumidor no los lee.
 
-**No rompe a los consumidores que ya existen**: `dast` viene a `false` y no entra en
-`required_controls`, así que un consumidor que no lo encienda ejecuta exactamente lo de antes. Por
-eso el salto es de *minor*: función nueva, apagada por defecto.
+**No rompe a los consumidores que ya existen**: el perfil es aditivo y gana por clave solo donde la
+declara, así que un consumidor que no escriba `profile` sigue pasando sus inputs a mano y ejecuta
+exactamente lo de antes. Ninguno de los 48 inputs que el perfil puede cubrir se ha quitado, que es
+lo que obligaría a `v2`. Por eso el salto es de *minor*: palanca nueva, sin usar por defecto.
+Medido sobre los dos consumidores antes de mover el tag, las 58 claves resueltas salen idénticas con
+inputs a mano y con perfil.
 
 El aviso de que había que mover el tag no lo escribe nadie a mano: lo da el paso `Entrega via v1` de
 `framework-checks.yml`, añadido en el #28. La primera vez que esa rama del `if` se ejecutó fue con
