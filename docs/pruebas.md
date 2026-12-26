@@ -172,7 +172,7 @@ justo lo que no debe llegar a `main`.
 | --- | --- | --- | --- |
 | ✅ INT-01 | Un bump de action se valida **ejecutándolo**, no leyéndolo | Rama de prueba en el consumidor fijada al SHA del framework (D-038) | Así se validaron `checkout@v7`, `setup-node@v7`, `upload-artifact@v7`, `codeql-action@v4` y `download-artifact@v8` |
 | ✅ INT-02 | El gate bloquea de verdad un PR | PR de demostración con un secreto inyectado (P-006) | Resultaron cuatro runs y no dos: borrar el fichero en un commit posterior deja el PR en rojo igual, porque el escaneo lee el rango `base..head` y el secreto sigue en el historial |
-| ⚠️ INT-03 | **Fijar el framework a un SHA congela las composite actions** | — | **No se cumple, y está registrado**: las composites se referencian con `@v1` fijo —trece referencias— y `uses:` no admite expresiones (R-015, P-011). Un consumidor que fije un SHA congela los workflows pero no las composites |
+| ⚠️ INT-03 | **Fijar el framework a un SHA congela las composite actions** | — | **No se cumple, y está registrado**: las composites se referencian con `@v1` fijo —quince referencias— y `uses:` no admite expresiones (R-015, P-011). Un consumidor que fije un SHA congela los workflows pero no las composites |
 | ⬜ INT-04 | Un input renombrado en el productor rompe al consumidor de forma legible | Renombrar un input en una rama y lanzar el consumidor contra ese SHA | Hoy el error es `Invalid workflow file`, sin decir qué input sobra |
 | ⬜ INT-05 | Mover el tag `v1` entrega los cambios, y no moverlo no entrega nada | Comprobar que el consumidor recibe lo esperado antes y después de mover el alias | Es la causa de confusión más repetida del repositorio: **mergear a `main` no entrega nada** (R-005, R-010, D-024) |
 

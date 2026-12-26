@@ -43,7 +43,7 @@ bloquearía el flujo normal en vez de ayudar.
 ### Qué fija realmente un SHA, y qué no
 
 Fijar `@<sha>` en lugar de `@v1` fija **los workflows reusables, no las composite actions**. Dentro de
-cada workflow las composites se referencian con `@v1` —son trece referencias—, y `uses:` no admite
+cada workflow las composites se referencian con `@v1` —son quince referencias—, y `uses:` no admite
 expresiones, así que no hay forma de que hereden el ref del llamante:
 
 ```yaml
