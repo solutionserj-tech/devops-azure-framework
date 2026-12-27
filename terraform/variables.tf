@@ -172,6 +172,17 @@ variable "additional_consumers" {
     error_message = "Cada consumidor adicional necesita github_repository."
   }
 
+  # Mira tambien `github_repository`, que es de otra variable: las salidas
+  # indexan los consumidores por repositorio y `merge` resuelve un duplicado en
+  # silencio quedandose con el ultimo. Sin esta comprobacion, repetir aqui el
+  # repositorio principal crearia una identidad mas para el y las salidas
+  # ensenarian solo una de las dos, que es la clase de fallo callado que D-054
+  # viene a cerrar.
+  validation {
+    condition     = !contains([for c in var.additional_consumers : c.github_repository], var.github_repository)
+    error_message = "El repositorio principal ya esta dado de alta en github_repository: quitalo de additional_consumers."
+  }
+
   validation {
     condition     = alltrue([for c in var.additional_consumers : c.deploy_environment != ""])
     error_message = "Cada consumidor adicional necesita deploy_environment: de el sale el subject de su segunda credencial federada."

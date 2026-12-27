@@ -44,8 +44,13 @@ output "deploy_environment" {
 # ---------------------------------------------------------------------------
 
 output "azure_client_id" {
-  description = "secrets.AZURE_CLIENT_ID."
+  description = "secrets.AZURE_CLIENT_ID del consumidor PRINCIPAL. Para los demas, `consumer_client_ids`: cada repositorio tiene su propia identidad (D-045) y escribirle el id de otra hace que su despliegue falle al autenticarse."
   value       = module.github_oidc_identity.client_id
+}
+
+output "consumer_client_ids" {
+  description = "secrets.AZURE_CLIENT_ID de cada repositorio consumidor, el principal incluido, indexado por repositorio."
+  value       = { for repo, consumer in local.consumers : repo => consumer.client_id }
 }
 
 output "azure_tenant_id" {
@@ -72,8 +77,13 @@ output "kubernetes_version" {
 }
 
 output "federated_subjects" {
-  description = "Los `subject` registrados en Entra ID. Comparalos con el `sub` del token de GitHub cuando la autenticacion falle con AADSTS700213."
+  description = "Los `subject` registrados en Entra ID para el consumidor PRINCIPAL. Comparalos con el `sub` del token de GitHub cuando la autenticacion falle con AADSTS700213."
   value       = module.github_oidc_identity.federated_subjects
+}
+
+output "consumer_federated_subjects" {
+  description = "Lo mismo para cada repositorio consumidor, el principal incluido. Un AADSTS700213 en el segundo consumidor no se diagnostica con los subjects del primero."
+  value       = { for repo, consumer in local.consumers : repo => consumer.federated_subjects }
 }
 
 output "granted_roles" {
@@ -82,15 +92,11 @@ output "granted_roles" {
 }
 
 output "gh_cli_commands" {
-  description = "Los comandos de `gh` que dejan el repositorio consumidor configurado. Revisalos antes de ejecutarlos."
-  value       = <<-EOT
-    gh variable set ACR_NAME           --repo ${var.github_org}/${var.github_repository} --body '${module.container_registry.name}'
-    gh variable set AKS_CLUSTER        --repo ${var.github_org}/${var.github_repository} --body '${module.kubernetes_cluster.name}'
-    gh variable set AKS_RESOURCE_GROUP --repo ${var.github_org}/${var.github_repository} --body '${azurerm_resource_group.this.name}'
-    gh variable set AKS_NAMESPACE      --repo ${var.github_org}/${var.github_repository} --body '${var.aks_namespace}'
-    gh variable set DEPLOY_ENVIRONMENT --repo ${var.github_org}/${var.github_repository} --body '${var.deploy_environment}'
-    gh secret   set AZURE_CLIENT_ID       --repo ${var.github_org}/${var.github_repository} --body '${module.github_oidc_identity.client_id}'
-    gh secret   set AZURE_TENANT_ID       --repo ${var.github_org}/${var.github_repository} --body '${var.tenant_id}'
-    gh secret   set AZURE_SUBSCRIPTION_ID --repo ${var.github_org}/${var.github_repository} --body '${var.subscription_id}'
-  EOT
+  description = "Los comandos de `gh` que dejan configurado cada repositorio consumidor. Revisalos antes de ejecutarlos: escriben variables y secretos."
+  value       = join("\n\n", [for repo in sort(keys(local.gh_cli_commands)) : local.gh_cli_commands[repo]])
+}
+
+output "gh_cli_commands_by_consumer" {
+  description = "Los mismos comandos separados por repositorio, para configurar uno solo: `terraform output -json gh_cli_commands_by_consumer`."
+  value       = local.gh_cli_commands
 }
