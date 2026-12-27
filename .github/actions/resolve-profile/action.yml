@@ -13,7 +13,14 @@ inputs:
     default: ''
   inputs-json:
     description: >-
-      Los inputs del workflow llamante, tal cual: `${{ toJSON(inputs) }}`.
+      Los inputs del workflow llamante serializados a JSON. El llamante los pasa
+      con la funcion toJSON sobre su propio contexto de inputs.
+
+      Aqui no se escribe esa expresion literal, y no es una cuestion de estilo:
+      el runner evalua las expresiones de este manifiesto al cargarlo, tambien
+      las que estan dentro de una descripcion. Una sola, puesta como ejemplo,
+      dejo el manifiesto sin cargar desde v1.11.0 hasta v1.12.1 y con el toda
+      etapa que invoca esta composite (D-052). Lo vigila CON-17.
     required: true
 
 outputs:
