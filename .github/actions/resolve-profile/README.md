@@ -17,6 +17,16 @@ los inputs propios de SAST, SCA y escaneo de secretos: no pueden entrar en
 `SPEC` sin romper CON-13, porque el orquestador no encadena esos controles y no
 hay nada que reenvíe sus claves. Queda abierto en P-021.
 
+Quién invoca importa también para lo que la action **exige**. `image-name` es el
+único valor que no tiene default posible —sin él, el build no sabe cómo
+etiquetar la imagen—, y se exige solo a quien declara ese input en su propio
+contrato. El orquestador lo declara y se le exige; `reusable-ci.yml` no, porque
+un CI no construye imágenes, y pedírselo paraba el CI anidado dentro del
+release, donde `profile` llega vacío a propósito: `prepare` ya resolvió el
+perfil y le pasa los trece valores ya resueltos como inputs (D-053). La
+condición se deriva del contrato del llamante y no de una lista de excepciones,
+que habría que mantener al día.
+
 ## Por qué existe
 
 Medido sobre `v1.10.0`: el consumidor de Python rellenaba a mano **44 de los 58

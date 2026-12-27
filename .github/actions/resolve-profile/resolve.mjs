@@ -396,9 +396,24 @@ function main() {
   }
 
   // Un input que ni el perfil ni el consumidor aportan y que nadie puede
-  // inventar. Se comprueba aqui y no con `required: true` porque ahora puede
-  // llegar por dos caminos.
-  if (!config['image-name']) {
+  // inventar. Se comprueba aqui y no con `required: true` porque puede llegar
+  // por dos caminos.
+  //
+  // Se exige **solo a quien tiene hueco para el en su propio contrato**, y la
+  // condicion no es un parche: desde D-051 esta composite la invocan tres
+  // workflows, y `image-name` solo significa algo en el que construye la
+  // imagen. `reusable-ci.yml` no declara ese input, porque un CI no construye
+  // imagenes; exigirselo paraba el CI anidado dentro del release, donde el
+  // perfil llega vacio a proposito -`prepare` ya lo resolvio y le pasa los 13
+  // valores resueltos como inputs-. La condicion lo deriva del contrato del
+  // llamante en vez de de una lista aparte que habria que mantener: si la clave
+  // esta entre sus inputs, el llamante la usa y se le exige; si no esta, no la
+  // usa y pedirsela es inventarse un requisito suyo (D-053).
+  //
+  // No afloja la garantia donde importa: el orquestador declara `image-name`
+  // entre sus inputs, asi que `toJSON(inputs)` siempre lleva la clave y la
+  // comprobacion sigue corriendo ahi. Que siga llevandola lo sostiene CON-13.
+  if ('image-name' in inputs && !config['image-name']) {
     console.error('::error::No hay nombre de imagen: declara `image.name` en el perfil o pasa '
       + '`image-name` en el `with:`.');
     process.exit(1);
