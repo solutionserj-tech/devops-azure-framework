@@ -272,3 +272,68 @@ test('el nombre de imagen puede venir solo del perfil', () => {
   assert.equal(status, 0);
   assert.equal(config['image-name'], 'mibanco-api');
 });
+
+// --- El contrato del llamante: no todo el que resuelve construye una imagen --
+
+/**
+ * Los 18 inputs de `reusable-ci.yml`, con sus defaults de Node. Es un contrato
+ * distinto del orquestador, y la diferencia que importa es lo que **no** tiene:
+ * `image-name`. Un CI no construye imagenes.
+ */
+const INPUTS_CI = {
+  profile: '',
+  runtime: 'node',
+  'runtime-version': '22',
+  'working-directory': '.',
+  'cache-dependency-path': '',
+  'install-command': 'npm ci',
+  'lint-command': 'npm run lint',
+  'typecheck-command': '',
+  'build-command': 'npm run build',
+  'test-unit-command': 'npm run test:unit',
+  'test-integration-command': 'npm run test:integration',
+  'coverage-command': 'npm run test:coverage',
+  'min-coverage': 0,
+  'coverage-path': 'coverage/coverage-summary.json',
+  'upload-coverage': true,
+  'artifact-name': 'coverage',
+  'runs-on': 'ubuntu-latest',
+  'timeout-minutes': 20,
+};
+
+test('un llamante que no declara `image-name` no tiene que aportarlo', () => {
+  // Es el CI anidado dentro del release: `prepare` ya resolvio el perfil y le
+  // pasa los 13 valores resueltos como inputs, asi que `profile` llega vacio a
+  // proposito. Exigirle un nombre de imagen paraba el release entero en
+  // `Release / CI / Resolver configuracion` (D-053).
+  const { status, stderr, config } = run({ profile: undefined, inputs: INPUTS_CI });
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(config, INPUTS_CI);
+  assert.equal('image-name' in config, false);
+});
+
+test('ese mismo llamante tampoco lo necesita cuando si trae perfil', () => {
+  // La ruta del pull request: el `ci.yml` del consumidor pasa `profile`, y el
+  // perfil puede no declarar `image.name` -un repositorio que solo corre CI no
+  // tiene por que tenerlo-. Antes pasaba solo por casualidad, porque los dos
+  // consumidores declaran imagen para su despliegue.
+  const { status, stderr, config } = run({
+    profile: perfil({ runtime: { kind: 'python', version: '3.12' } }),
+    inputs: INPUTS_CI,
+  });
+  assert.equal(status, 0, stderr);
+  assert.equal(config.runtime, 'python');
+  assert.equal(config['runtime-version'], '3.12');
+});
+
+test('a quien si declara `image-name` se le sigue exigiendo', () => {
+  // La otra direccion de D-053: aflojar el requisito para el CI no puede
+  // aflojarlo para el orquestador, que es donde falta un nombre de imagen
+  // significa que el build no tiene como etiquetar nada.
+  const { status, stderr } = run({
+    profile: perfil({ runtime: { kind: 'node' } }),
+    inputs: { ...INPUTS, 'image-name': '' },
+  });
+  assert.equal(status, 1);
+  assert.match(stderr, /No hay nombre de imagen/);
+});
