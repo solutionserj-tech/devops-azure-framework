@@ -4,17 +4,23 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 
 ## Versión publicada
 
-**`v1` → `v1.12.2`** (commit `ee17f87`, 2026-12-27). Al día: `git diff --name-only v1 origin/main -- '.github/workflows/reusable-*.yml' '.github/actions/' 'policies/'` sale vacío. El filtro no es `.github/workflows/` entero porque ahí viven también `framework-checks.yml` y `tool-pins-check.yml`, que son la CI propia y no los invoca nadie.
+**`v1` → `v1.12.3`** (commit `9b856e3`, 2026-12-27). Al día: `git diff --name-only v1 origin/main -- '.github/workflows/reusable-*.yml' '.github/actions/' 'policies/'` sale vacío. El filtro no es `.github/workflows/` entero porque ahí viven también `framework-checks.yml` y `tool-pins-check.yml`, que son la CI propia y no los invoca nadie.
 
 Aquí ya no se escribe **cuántos** commits hay. Ese número se quedaba desfasado en el mismo commit que lo escribía —el propio PR que lo actualizaba era un commit más—, hubo que corregirlo en el #25 y en el #26, y volvía a estar mal al escribir esto. Además no respondía a la pregunta: lo que decide si hay que mover el tag es el diff sobre las rutas consumibles, no el recuento. Ahora lo comprueba `framework-checks.yml` en cada ejecución y lo deja escrito en el resumen del job, avisando cuando `v1` se queda atrás. Un dato que se calcula no se desfasa.
+
+Esta línea se escribe **después** de mover el tag, nunca en el PR que lo provoca: el PR que la
+actualiza es un commit más, así que escribirla antes la deja mal en el mismo momento de escribirla.
+Por eso va un parche por detrás entre que se mueve `v1` y se mergea la siguiente cosa, y por eso
+quien manda sobre si hay que mover el tag no es este párrafo sino el paso `Entrega via v1`.
 
 Se registra aquí porque en este repositorio **mergear a `main` no entrega nada**: los consumidores
 usan `@v1`, un alias móvil que se resuelve al arrancar el workflow, así que lo que publica es mover
 ese tag (R-005, R-010, D-024). Sin este dato, leer el historial de `main` no dice qué está vivo.
 
-El detalle de cada versión está en los propios tags —`git tag -n30 v1.12.2`— y no se duplica aquí.
-Lo que sí conviene saber de las tres últimas es que **dos de ellas son correcciones del perfil
-declarativo**, no palancas nuevas, y que entre medias el perfil estuvo roto sin que se notara:
+El detalle de cada versión está en los propios tags —`git tag -n30 v1.12.3`— y no se duplica aquí.
+Lo que sí conviene saber de las cuatro últimas es que **ninguna añade una palanca nueva**: dos
+corrigen el perfil declarativo, una no entrega nada consumible, y entre medias el perfil estuvo
+roto sin que se notara:
 
 - `v1.12.0` (#38) hace que el perfil alimente también al PR: doce valores vivían dos veces.
 - `v1.12.1` (#39) quita una expresión escrita dentro de una `description:` de
@@ -25,6 +31,12 @@ declarativo**, no palancas nuevas, y que entre medias el perfil estuvo roto sin 
   `Preparar release` con `Unrecognized named-value: 'inputs'`. Ahora lo vigila CON-17 (D-052).
 - `v1.12.2` (#40) deja de exigir `image-name` a quien no declara ese input en su contrato, porque
   `reusable-ci.yml` no construye imágenes y el CI anidado del release no lo necesita (D-053).
+- `v1.12.3` (#41) **no entrega nada consumible**: el diff sobre las rutas de arriba sale vacío y
+  todo el cambio está en `terraform/` y en documentación. Existe para que `v1` siga apuntando a un
+  tag semántico y no a un commit suelto. Lo que corrige es que las salidas de Terraform solo
+  conocían al consumidor principal, así que la identidad de un consumidor adicional se declaraba en
+  Azure pero su `client_id` no salía por ningún lado y su CD moría en `azure/login` con «Not all
+  values are present» (D-054).
 
 **El perfil sigue sin romper a los consumidores que ya existen**: es aditivo y gana por clave solo
 donde la declara, así que un consumidor que no escriba `profile` ejecuta exactamente lo de antes.
