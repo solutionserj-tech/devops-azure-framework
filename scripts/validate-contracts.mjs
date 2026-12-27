@@ -23,6 +23,7 @@
  *  - CON-14  la documentacion declara mal cuantas referencias `@v1` a composites hay
  *  - CON-15  el catalogo y este fichero no declaran las mismas comprobaciones
  *  - CON-16  un reusable lee una clave de configuracion que SPEC no declara
+ *  - CON-17  una descripcion lleva una expresion que el runner intentara evaluar
  *
  * CON-11 y CON-12 estan en el catalogo como pendientes y no se comprueban aqui.
  */
@@ -531,8 +532,68 @@ if (existsSync(SPEC_FILE)) {
   checked.push(`claves de configuracion leidas en ${ficheros} workflows (${lecturas} lecturas)`);
 }
 
+// CON-17. Ninguna `description:` puede contener una expresion `${{ ... }}`.
+//    Esta la escribio un fallo real, no una hipotesis. El manifiesto de `resolve-profile`
+//    documentaba su input `inputs-json` con el ejemplo literal «`${{ toJSON(inputs) }}`»
+//    dentro de la descripcion. El runner evalua las expresiones del manifiesto al
+//    cargarlo, y no distingue entre una que hace algo y una que solo se ensena: intento
+//    resolver `inputs` donde ese contexto no existe, el manifiesto entero quedo sin
+//    cargar, y con el murio en «Set up job» toda etapa que invoca la composite. Estuvo
+//    asi desde v1.11.0, el PR #35, y nadie lo vio en cinco dias: el YAML es valido,
+//    actionlint no entra en las descripciones, y las pruebas del motor no cargan
+//    manifiestos. Lo descubrio un run, que es el peor sitio para descubrirlo (D-052).
+//
+//    La regla es mas amplia que el fallo a proposito. Una descripcion es documentacion:
+//    nunca necesita evaluarse. Prohibirlas todas es una regla que se comprueba de un
+//    vistazo, mientras que «solo las que referencian un contexto no disponible aqui»
+//    exigiria replicar las reglas de contexto del runner, que es justo lo que esta
+//    comprobacion no puede permitirse acertar a medias. Para ensenar una expresion en la
+//    documentacion esta el README, que nadie evalua.
+{
+  const manifiestos = existsSync(ACTIONS_DIR)
+    ? readdirSync(ACTIONS_DIR)
+      .map((d) => join(ACTIONS_DIR, d, 'action.yml'))
+      .filter((p) => existsSync(p))
+    : [];
+  const revisados = [...manifiestos, ...workflows.map((n) => join(WORKFLOW_DIR, n))];
+  let descripciones = 0;
+
+  if (revisados.length === 0) {
+    fail(ACTIONS_DIR, 'no se encontro ningun manifiesto ni workflow; CON-17 quedaria sin comprobar');
+  }
+
+  for (const ruta of revisados) {
+    const lineas = readFileSync(ruta, 'utf8').split('\n');
+    for (let i = 0; i < lineas.length; i += 1) {
+      const cabecera = /^(\s*)description:(.*)$/.exec(lineas[i]);
+      if (!cabecera) continue;
+      descripciones += 1;
+      const sangria = cabecera[1].length;
+      const cuerpo = [cabecera[2]];
+      // El escalar plegado continua mientras la sangria sea mayor; una linea en blanco
+      // no lo corta, porque dentro de un `>-` separa parrafos.
+      let j = i + 1;
+      for (; j < lineas.length; j += 1) {
+        const vacia = lineas[j].trim() === '';
+        const dentro = lineas[j].length - lineas[j].trimStart().length > sangria;
+        if (!vacia && !dentro) break;
+        cuerpo.push(lineas[j]);
+      }
+      for (let k = 0; k < cuerpo.length; k += 1) {
+        if (cuerpo[k].includes('${' + '{')) {
+          fail(`${ruta}:${i + 1 + k}`, 'una `description:` contiene una expresion: el runner la '
+            + 'evalua al cargar el fichero y, si el contexto no existe ahi, no carga nada. '
+            + 'Para ensenarla como ejemplo, el README');
+        }
+      }
+      i = j - 1;
+    }
+  }
+  checked.push(`descripciones sin expresiones (${descripciones} en ${revisados.length} ficheros)`);
+}
+
 // CON-15. El catalogo y este fichero tienen que declarar las mismas comprobaciones.
-//         Es la comprobacion que sostiene a las otras catorce. Durante un tiempo hubo
+//         Es la comprobacion que sostiene a las otras quince. Durante un tiempo hubo
 //         tres formas de contarlas conviviendo —nueve bloques numerados aqui, doce
 //         condiciones en la cabecera y doce filas en el catalogo— y ninguna coincidia
 //         con las otras: CON-13 entro en el codigo sin llegar al catalogo, y la
