@@ -29,9 +29,10 @@ terraform apply
 > la suscripción: sus cuatro roles se acotan al registro y al clúster. El detalle y los comandos de
 > comprobación están en el punto 0 de [`docs/azure-setup.md`](../docs/azure-setup.md).
 
-Al terminar, `terraform output -raw gh_cli_commands` imprime los comandos de `gh` que dejan el
-repositorio consumidor configurado. **Léelos antes de ejecutarlos**: escriben variables y
-secretos en un repositorio.
+Al terminar, `terraform output -raw gh_cli_commands` imprime los comandos de `gh` que dejan
+configurado **cada** repositorio consumidor, el principal y los de `additional_consumers`, cada
+bloque con su cabecera. Para uno solo, `terraform output -json gh_cli_commands_by_consumer`.
+**Léelos antes de ejecutarlos**: escriben variables y secretos en un repositorio.
 
 ## Cómo está organizado
 
@@ -133,6 +134,17 @@ Las claves de la tabla de roles que ya existía no cambian, así que las
 direcciones del estado de las cuatro asignaciones aplicadas siguen siendo las
 mismas: con `additional_consumers` vacío, el `plan` no propone nada.
 
+Cada consumidor tiene **su propio `client_id`**, y escribirle el de otro hace que
+su despliegue falle en `azure/login` con `Not all values are present`. Los da
+`terraform output consumer_client_ids`, indexados por repositorio; `azure_client_id`
+sigue existiendo pero es solo el del principal. Lo mismo con los subjects:
+`consumer_federated_subjects` los trae de todos, y es lo que hace falta para
+diagnosticar un `AADSTS700213` del segundo consumidor (D-054).
+
+Añadir una entrada al mapa **no basta**: hay que aplicar. Mientras el `apply` no
+corra, la identidad no existe en Azure y su `client_id` sale como
+`(known after apply)`.
+
 ### Las dos credenciales federadas no son redundancia
 
 `reusable-acr-publish.yml` corre **sin** `environment:` y su token lleva el subject de la rama.
@@ -144,8 +156,9 @@ repo:<org>/<repo>:ref:refs/heads/main
 repo:<org>/<repo>:environment:<entorno>
 ```
 
-Cuando eso falle, `terraform output federated_subjects` imprime los dos subjects registrados
-para compararlos con el `sub` del token que emite GitHub. Es el dato que resuelve un
+Cuando eso falle, `terraform output federated_subjects` imprime los dos subjects registrados del
+consumidor principal —`consumer_federated_subjects` los de todos— para compararlos con el `sub` del
+token que emite GitHub. Es el dato que resuelve un
 `AADSTS700213` en un minuto en vez de en una tarde.
 
 ## Calidad del código
