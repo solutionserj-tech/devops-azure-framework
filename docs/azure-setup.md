@@ -206,7 +206,7 @@ az acr repository show-tags -n "$ACR_NAME" --repository mibanco-api -o table
 | Síntoma | Causa | Solución |
 | --- | --- | --- |
 | `AADSTS700213: No matching federated identity record` | El `subject` no coincide con el contexto del run. | Comparar con el `sub` del token: el job con `environment:` usa `…:environment:<nombre>`, no `…:ref:refs/heads/main`. |
-| `AADSTS700213` con un subject que lleva `@` y numeros dentro | El repositorio usa **subjects inmutables** y la credencial se creó con el formato clásico. | Punto 1: leer `sub_claim_prefix` de la API y recrear las dos credenciales con él. Con `terraform/`, basta `github_subject_prefix`. |
+| `AADSTS700213` con un subject que lleva `@` y numeros dentro | El repositorio usa **subjects inmutables** y la credencial se creó con el formato clásico. | Punto 1: leer `sub_claim_prefix` de la API y recrear las dos credenciales con él. Con `terraform/`, basta el `github_subject_prefix` de su entrada en `consumers`. |
 | `unauthorized: authentication required` al hacer push | Falta `AcrPush` o el rol aún no se ha propagado. | Revisar `az role assignment list`; la propagación puede tardar minutos. |
 | `error: You must be logged in to the server (Unauthorized)` | Falta el rol sobre el namespace, o falta `kubelogin`. | Verificar `Azure Kubernetes Service RBAC Writer` sobre el namespace. `kubectl-setup` ya instala y aplica `kubelogin`. |
 | `ImagePullBackOff` en el pod | El AKS no puede leer del ACR. | `az aks update --attach-acr`. |

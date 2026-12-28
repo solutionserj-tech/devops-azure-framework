@@ -96,45 +96,26 @@ variable "aks_local_account_disabled" {
 }
 
 # ---------------------------------------------------------------------------
-# Repositorio consumidor que se autentica
+# Repositorios consumidores que se autentican
 # ---------------------------------------------------------------------------
 
 variable "github_org" {
-  description = "Organizacion de GitHub duena del repositorio consumidor."
+  description = "Organizacion de GitHub duena de los repositorios consumidores. Una sola para todos: la federacion se hace por repositorio, pero la organizacion va dentro del subject y aqui no se mezclan tenants."
   type        = string
 }
 
-variable "github_repository" {
-  description = "Repositorio consumidor, solo el nombre."
-  type        = string
-}
-
-variable "github_subject_prefix" {
+variable "consumers" {
   description = <<-EOT
-    Prefijo del `subject` de las credenciales federadas. Vacio usa el clasico
-    `repo:<org>/<repo>`. Rellenalo con lo que devuelva GitHub cuando el
-    repositorio use subjects inmutables (por defecto desde el 15/07/2026):
-      gh api repos/<org>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
-  EOT
-  type        = string
-  default     = ""
-}
+    Los repositorios consumidores que comparten este registro y este cluster,
+    todos en el MISMO mapa. Antes habia dos caminos para lo mismo -un consumidor
+    principal con variables sueltas y los demas en una tabla aparte-, y D-055 los
+    unifico en este.
 
-variable "deploy_environment" {
-  description = <<-EOT
-    Environment protegido de GitHub. Tiene que coincidir EXACTAMENTE con el nombre
-    del environment en GitHub: de el sale el `subject` de la segunda credencial
-    federada.
-  EOT
-  type        = string
-  default     = "production"
-}
-
-variable "additional_consumers" {
-  description = <<-EOT
-    Consumidores adicionales que comparten este registro y este cluster. Cada
-    entrada crea su PROPIA identidad: application, service principal y dos
-    credenciales federadas, mas las tres asignaciones de rol del pipeline.
+    Cada entrada crea su PROPIA identidad: application, service principal y dos
+    credenciales federadas, mas las tres asignaciones de rol del pipeline sobre
+    el registro, el cluster y el namespace. `AcrPull` no se repite por
+    consumidor: es de la identidad kubelet, que es del cluster y no del
+    repositorio.
 
     Hace falta una entrada por repositorio porque el `subject` del token de OIDC
     lleva dentro el repositorio -y, en el formato inmutable, su ID numerico-: una
@@ -146,46 +127,65 @@ variable "additional_consumers" {
     mismos permisos, de modo que comprometer uno seria comprometer los dos; y
     ampliar permisos por comodidad es justo lo que D-042 se niega a hacer.
 
-    La clave del mapa entra en los nombres de los recursos y en las direcciones
-    del estado: cambiarla destruye y recrea la identidad.
+    La clave del mapa entra en las direcciones del estado y en los nombres de la
+    tabla de roles -`<clave>_acr_push` y sus dos hermanas, que es como salen en
+    `granted_roles`-. Cambiarla destruye y recrea la identidad, y con ella el
+    `client_id` que habria que volver a escribir en el secreto del repositorio.
+    En Azure no entra en ningun nombre: todos salen de `github_repository`.
 
-    Vacio por defecto: mientras lo este, este bloque no crea ni cambia nada.
+    `deploy_environment` no lleva valor por defecto a proposito. Tiene que
+    coincidir caracter a caracter con el nombre del Environment en GitHub, y un
+    default silencioso es exactamente la trampa que describe R-020: el desajuste
+    no se ve hasta que el despliegue falla con AADSTS700213.
 
     Ejemplo:
-      additional_consumers = {
+      consumers = {
+        node = {
+          github_repository     = "mibanco-challenge-api"
+          deploy_environment    = "development"
+          github_subject_prefix = "repo:miorg@123456/mirepo@7890123"
+        }
         py = {
           github_repository     = "mibanco-challenge-api-py"
           deploy_environment    = "development"
-          github_subject_prefix = "repo:org@123/repo@456"
+          github_subject_prefix = "repo:miorg@123456/mirepo-py@7890124"
         }
       }
   EOT
   type = map(object({
-    github_repository     = string
-    deploy_environment    = string
+    github_repository  = string
+    deploy_environment = string
+
+    # Vacio construye el clasico `repo:<org>/<repo>`. Rellenalo con lo que
+    # devuelva GitHub cuando el repositorio use subjects inmutables (por defecto
+    # desde el 15/07/2026), sin deducirlo (R-021):
+    #   gh api repos/<org>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
     github_subject_prefix = optional(string, "")
   }))
-  default = {}
 
   validation {
-    condition     = alltrue([for c in var.additional_consumers : c.github_repository != ""])
-    error_message = "Cada consumidor adicional necesita github_repository."
-  }
-
-  # Mira tambien `github_repository`, que es de otra variable: las salidas
-  # indexan los consumidores por repositorio y `merge` resuelve un duplicado en
-  # silencio quedandose con el ultimo. Sin esta comprobacion, repetir aqui el
-  # repositorio principal crearia una identidad mas para el y las salidas
-  # ensenarian solo una de las dos, que es la clase de fallo callado que D-054
-  # viene a cerrar.
-  validation {
-    condition     = !contains([for c in var.additional_consumers : c.github_repository], var.github_repository)
-    error_message = "El repositorio principal ya esta dado de alta en github_repository: quitalo de additional_consumers."
+    condition     = length(var.consumers) > 0
+    error_message = "Hace falta al menos un consumidor: el registro y el cluster existen para que alguien despliegue en ellos."
   }
 
   validation {
-    condition     = alltrue([for c in var.additional_consumers : c.deploy_environment != ""])
-    error_message = "Cada consumidor adicional necesita deploy_environment: de el sale el subject de su segunda credencial federada."
+    condition     = alltrue([for c in var.consumers : c.github_repository != ""])
+    error_message = "Cada consumidor necesita github_repository."
+  }
+
+  validation {
+    condition     = alltrue([for c in var.consumers : c.deploy_environment != ""])
+    error_message = "Cada consumidor necesita deploy_environment: de el sale el subject de su segunda credencial federada."
+  }
+
+  # Dos entradas con el mismo repositorio serian dos identidades para el mismo
+  # sitio, y las salidas -indexadas por repositorio- solo ensenarian una de las
+  # dos, que es la clase de fallo callado que D-054 vino a cerrar. Antes esta
+  # comprobacion era cruzada contra `github_repository`; con un solo mapa se
+  # resuelve dentro de la propia variable.
+  validation {
+    condition     = length(distinct([for c in var.consumers : c.github_repository])) == length(var.consumers)
+    error_message = "Hay dos entradas con el mismo github_repository: deja solo una."
   }
 }
 

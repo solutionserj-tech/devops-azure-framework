@@ -30,8 +30,7 @@ terraform apply
 > comprobación están en el punto 0 de [`docs/azure-setup.md`](../docs/azure-setup.md).
 
 Al terminar, `terraform output -raw gh_cli_commands` imprime los comandos de `gh` que dejan
-configurado **cada** repositorio consumidor, el principal y los de `additional_consumers`, cada
-bloque con su cabecera. Para uno solo, `terraform output -json gh_cli_commands_by_consumer`.
+configurado **cada** repositorio consumidor, cada bloque con su cabecera. Para uno solo, `terraform output -json gh_cli_commands_by_consumer`.
 **Léelos antes de ejecutarlos**: escriben variables y secretos en un repositorio.
 
 ## Cómo está organizado
@@ -47,8 +46,8 @@ terraform/
 ├── variables.tf     entradas, agrupadas por responsabilidad
 ├── locals.tf        expresiones reutilizadas en la raíz
 ├── main.tf          grupo de recursos + composición de los cuatro módulos
-├── moved.tf         migración de estado desde la versión plana anterior
-├── outputs.tf       lo que hace falta para configurar el repositorio consumidor
+├── moved.tf         migración de estado: de la versión plana y del consumidor principal
+├── outputs.tf       lo que hace falta para configurar cada repositorio consumidor
 └── modules/
     ├── container_registry/    el registro, y que no admita credenciales eternas
     ├── kubernetes_cluster/    el clúster, con Azure RBAC activado
@@ -100,8 +99,8 @@ Los módulos tampoco definen bloques `provider`: uno que lo hace deja de poder u
 | Grupo de recursos | *(raíz)* | Ámbito de todo lo demás. Un solo recurso sin lógica; envolverlo sería ceremonia. |
 | Container Registry | `container_registry` | Destino de la imagen. `admin_enabled = false`: el usuario administrador del ACR es exactamente la credencial eterna que el reto pide evitar. |
 | Clúster de AKS | `kubernetes_cluster` | Identidad asignada por el sistema y Azure RBAC activado. |
-| App registration + service principal | `github_oidc_identity` | La identidad de GitHub Actions. Sin client secret: no existe ninguno. |
-| **Dos** credenciales federadas | `github_oidc_identity` | Una por cada contexto que se autentica. Ver abajo. |
+| App registration + service principal, **uno por consumidor** | `github_oidc_identity` | La identidad con la que GitHub Actions se autentica. Sin client secret: no existe ninguno. |
+| **Dos** credenciales federadas por consumidor | `github_oidc_identity` | Una por cada contexto que se autentica. Ver abajo. |
 | `AcrPush` sobre el ACR | `access_control` | Publicar. No `Contributor`: el pipeline no necesita borrar el registro. |
 | `Cluster User Role` sobre el AKS | `access_control` | Obtener kubeconfig de usuario. **No** es el rol de administrador. |
 | `RBAC Writer` acotado al namespace | `access_control` | Escribir, pero solo en un namespace, no en todo el clúster. |
@@ -110,12 +109,17 @@ Los módulos tampoco definen bloques `provider`: uno que lo hace deja de poder u
 `terraform output granted_roles` imprime los cuatro permisos con su ámbito, para revisar el
 mínimo privilegio sin abrir el portal.
 
-### Mas de un consumidor
+### Los consumidores van todos en el mismo mapa
 
-`additional_consumers` anade repositorios que comparten este registro y este
-cluster. Cada entrada crea **su propia identidad**: application, service
-principal y sus dos credenciales federadas, mas `AcrPush` sobre el registro,
-*Cluster User* sobre el cluster y *RBAC Writer* acotado al namespace.
+`consumers` es la lista de repositorios que comparten este registro y este
+cluster. **No hay un consumidor principal**: hasta D-055 el primero tenía
+variables sueltas —`github_repository`, `deploy_environment`,
+`github_subject_prefix`— y los demás vivían en una tabla aparte, que eran dos
+caminos para conceder exactamente los mismos permisos. Ahora hay uno.
+
+Cada entrada crea **su propia identidad**: application, service principal y sus
+dos credenciales federadas, mas `AcrPush` sobre el registro, *Cluster User*
+sobre el cluster y *RBAC Writer* acotado al namespace.
 
 Hace falta una entrada por repositorio porque el `subject` del token lleva dentro
 el repositorio —y, en el formato inmutable, su ID numérico—: una credencial
@@ -130,16 +134,22 @@ comodidad es justo lo que D-042 se niega a hacer.
 Asignarlo dos veces sobre el mismo principal y el mismo scope hace que Azure
 responda `RoleAssignmentExists`.
 
-Las claves de la tabla de roles que ya existía no cambian, así que las
-direcciones del estado de las cuatro asignaciones aplicadas siguen siendo las
-mismas: con `additional_consumers` vacío, el `plan` no propone nada.
+La clave de cada entrada entra en las direcciones del estado y en los nombres
+que salen en `granted_roles` —`node_acr_push` y sus dos hermanas—, no en ningún
+nombre de Azure: esos salen todos de `github_repository`. Unificar los dos
+caminos movió siete direcciones del estado, y por eso lleva bloques `moved` en
+[`moved.tf`](moved.tf): con ellos el `plan` da `0 to change, 0 to destroy` sobre
+todo lo que ya estaba aplicado. Sin ellos, Terraform habría destruido la
+aplicación de Entra ID para crear otra idéntica con otro `client_id`, y eso no se
+habría notado hasta el siguiente despliegue.
 
 Cada consumidor tiene **su propio `client_id`**, y escribirle el de otro hace que
 su despliegue falle en `azure/login` con `Not all values are present`. Los da
-`terraform output consumer_client_ids`, indexados por repositorio; `azure_client_id`
-sigue existiendo pero es solo el del principal. Lo mismo con los subjects:
-`consumer_federated_subjects` los trae de todos, y es lo que hace falta para
-diagnosticar un `AADSTS700213` del segundo consumidor (D-054).
+`terraform output consumer_client_ids`, indexados por repositorio. Lo mismo con
+los subjects: `consumer_federated_subjects` los trae de todos, y es lo que hace
+falta para diagnosticar un `AADSTS700213` de un consumidor concreto (D-054). Las
+salidas que devolvían solo las del principal ya no existen: no quedaba un
+principal al que señalar.
 
 Añadir una entrada al mapa **no basta**: hay que aplicar. Mientras el `apply` no
 corra, la identidad no existe en Azure y su `client_id` sale como
@@ -156,8 +166,8 @@ repo:<org>/<repo>:ref:refs/heads/main
 repo:<org>/<repo>:environment:<entorno>
 ```
 
-Cuando eso falle, `terraform output federated_subjects` imprime los dos subjects registrados del
-consumidor principal —`consumer_federated_subjects` los de todos— para compararlos con el `sub` del
+Cuando eso falle, `terraform output consumer_federated_subjects` imprime los dos subjects
+registrados de cada consumidor, para compararlos con el `sub` del
 token que emite GitHub. Es el dato que resuelve un
 `AADSTS700213` en un minuto en vez de en una tarde.
 
@@ -226,7 +236,7 @@ Lo que importa más: su regex de repositorio es
 `(\$\{)?[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*(\})?/[^/]+`, de modo que
 `repo:org/*:ref:refs/heads/main` —un comodín sobre **todos** los repositorios de la
 organización— la **pasa**. No detecta el caso peligroso que dice prevenir. El control real son
-los dos subjects explícitos del módulo y la salida `federated_subjects`, no esa comprobación.
+los dos subjects explícitos del módulo y la salida `consumer_federated_subjects`, no esa comprobación.
 
 ## Qué NO crea, a propósito
 
@@ -260,4 +270,5 @@ ni políticas del tenant: eso solo aparece en un `plan` de verdad. Es el pendien
 Queda fuera de Terraform, porque es configuración de GitHub y no de Azure:
 
 - **P-003**: crear el Environment protegido con revisores obligatorios. El nombre debe coincidir
-  exactamente con `deploy_environment`, o la segunda credencial federada no sirve de nada.
+  exactamente con el `deploy_environment` de su entrada en `consumers`, o la segunda credencial
+  federada no sirve de nada.
