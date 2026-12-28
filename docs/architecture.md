@@ -31,6 +31,13 @@ multi-región, Application Gateway, Front Door y observabilidad avanzada.
 | Microsoft Entra ID / OIDC | Federación de identidad GitHub Actions → Azure, sin secretos de larga duración. |
 | GitHub Environments | Frontera de aprobación previa al despliegue. |
 
+Cómo se relacionan esos componentes entre sí —las siete asignaciones de rol, los dos
+namespaces y qué queda fuera del alcance de cualquier pipeline— está dibujado en
+**[`docs/arquitectura-cluster.pdf`](arquitectura-cluster.pdf)**. Los valores que lleva dentro
+están verificados contra Azure, no copiados del informe de Terraform, y el fuente que lo
+genera vive en [`docs/diagramas/`](diagramas/) para que corregir el dibujo cueste lo mismo
+que corregir un párrafo.
+
 ## 3. Flujo de Pull Request
 
 ```

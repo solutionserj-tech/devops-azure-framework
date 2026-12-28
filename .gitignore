@@ -42,3 +42,7 @@ crash.log
 # terraform.tfvars no lleva secretos, pero si la topologia del tenant.
 terraform.tfvars
 *.auto.tfvars
+
+# El HTML del diagrama es intermedio: se regenera desde el .py de al lado, y
+# versionar fuente y derivado a la vez es invitarlos a divergir.
+docs/diagramas/*.html

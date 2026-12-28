@@ -77,6 +77,7 @@ Ejemplo completo de consumidor (CI, CD y rollback): [`mibanco-challenge-api/.git
 | [`docs/azure-setup.md`](docs/azure-setup.md) | OIDC, roles mínimos, variables, Environment protegido y errores frecuentes. |
 | [`docs/branching.md`](docs/branching.md) | Ramas, versionado `@v1` y protección de `main`. |
 | [`docs/pruebas.md`](docs/pruebas.md) | Casos de prueba por nivel, con escenario de error y arreglo; y qué no cubre ninguno. |
+| [`docs/arquitectura-cluster.pdf`](docs/arquitectura-cluster.pdf) | El clúster en dos páginas: quién se autentica contra qué, y qué puede hacer cada rol y dónde. |
 | [`DECISIONS.md`](DECISIONS.md) | Decisiones, supuestos, riesgos y pendientes. |
 
 ## Estructura
