@@ -274,6 +274,10 @@ jobs:
       # vigila que no se queden atras: Dependabot no mira dentro de cadenas de texto.
       TFLINT_VERSION: '0.66.0'
       CHECKOV_VERSION: '3.4.15'
+      # Las raices de Terraform del repositorio, separadas por espacios. Solo las
+      # necesitan `init`, `validate` y la comprobacion del lock: `fmt`, TFLint,
+      # Checkov y Trivy ya recorren el arbol entero desde `terraform/`.
+      TF_ROOTS: 'terraform terraform/tenancy'
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -295,15 +299,31 @@ jobs:
       # `-backend=false` evita tocar ningun backend: aqui solo se comprueba la forma
       # de la configuracion contra el esquema real de los proveedores. No hay
       # credenciales de Azure en este repositorio y no deberia haberlas.
+      #
+      # Son DOS raices, cada una con su propio estado y sus propios proveedores
+      # (D-058), asi que `init` y `validate` hay que ejecutarlos en cada una: a
+      # diferencia de `fmt`, de TFLint y de Checkov, no tienen modo recursivo.
+      # El bucle existe para que anadir una tercera raiz sea una linea en la
+      # lista y no un paso nuevo que alguien olvida.
       - name: Init sin backend
         shell: bash
-        working-directory: terraform
-        run: terraform init -backend=false -input=false -no-color
+        run: |
+          set -euo pipefail
+          for root in $TF_ROOTS; do
+            echo "::group::init ${root}"
+            terraform -chdir="$root" init -backend=false -input=false -no-color
+            echo "::endgroup::"
+          done
 
       - name: Validate
         shell: bash
-        working-directory: terraform
-        run: terraform validate -no-color
+        run: |
+          set -euo pipefail
+          for root in $TF_ROOTS; do
+            echo "::group::validate ${root}"
+            terraform -chdir="$root" validate -no-color
+            echo "::endgroup::"
+          done
 
       # El lock fija los hashes de los proveedores: es control de cadena de
       # suministro. Si `init` lo modifica, es que no estaba completo en el commit.
@@ -311,12 +331,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! git diff --quiet -- terraform/.terraform.lock.hcl; then
-            echo "::error file=terraform/.terraform.lock.hcl::El lock cambia al ejecutar init. Ejecuta 'terraform providers lock' y versiona el resultado."
-            git --no-pager diff -- terraform/.terraform.lock.hcl
-            exit 1
-          fi
-          echo "El lock esta completo."
+          failed=0
+          for root in $TF_ROOTS; do
+            lock="${root}/.terraform.lock.hcl"
+            if ! git diff --quiet -- "$lock"; then
+              echo "::error file=${lock}::El lock cambia al ejecutar init. Ejecuta 'terraform providers lock -platform=linux_amd64 -platform=windows_amd64' en ${root} y versiona el resultado."
+              git --no-pager diff -- "$lock"
+              failed=1
+            fi
+          done
+          [ "$failed" -eq 0 ] || exit 1
+          echo "Los locks estan completos."
 
       # Desde la release oficial y con el checksum verificado antes de descomprimir,
       # por el mismo motivo que Trivy: un `curl | sh` dentro de un framework cuyo
@@ -389,8 +414,9 @@ jobs:
           {
             echo "### Terraform"
             echo ""
-            echo "- \`fmt -check\` y \`validate\` contra el esquema real de los proveedores"
-            echo "- se comprueba que \`.terraform.lock.hcl\` no cambia al inicializar"
+            echo "- dos raices: \`terraform\` (tenant) y \`terraform/tenancy\` (dentro del cluster)"
+            echo "- \`fmt -check\` y \`validate\` contra el esquema real de los proveedores, raiz por raiz"
+            echo "- se comprueba que ningun \`.terraform.lock.hcl\` cambia al inicializar"
             echo "- TFLint \`${TFLINT_VERSION}\` recursivo: convenciones de nombres, variables tipadas y documentadas, declaraciones sin usar"
             echo "- Checkov \`${CHECKOV_VERSION}\`: 24 exclusiones justificadas en \`terraform/.checkov.yml\`, el resto bloquea"
             echo "- Trivy \`config\`: segunda opinion, 6 exclusiones en \`terraform/.trivyignore.yaml\`"
