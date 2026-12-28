@@ -1,4 +1,12 @@
-# OPCIONAL — no se aplica por defecto.
+# OPCIONAL — no se aplica por defecto, y hoy solo hace falta si traes tus
+# propios manifiestos (`manifests-source: repo`).
+#
+# Con `manifests-source: framework` NO uses este fichero: declara
+# `service.public-path` en tu `.github/framework.yml` y deja que el despliegue
+# ponga el host. El framework renderiza el Ingress por ti, con las anotaciones
+# de trazabilidad y apuntando al Service que el mismo acaba de renderizar, que
+# es lo que evita publicar un path hacia un Service que no existe (D-057).
+#
 # Vive en k8s/optional/ porque `kubectl apply -f k8s/` no entra en subdirectorios:
 # aplicarlo en un cluster sin controlador de Ingress fallaria el despliegue.
 # Para usarlo: ajusta ingressClassName y host, y aplicalo explicitamente.

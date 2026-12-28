@@ -254,6 +254,27 @@ on:
         type: string
         required: false
         default: '80'
+      public-host:
+        description: >-
+          Host publico por el que se llega a la aplicacion. Vacio no publica
+          nada: no se renderiza Ingress y el Service se queda ClusterIP, que es
+          el comportamiento de siempre. Sale de vars del repositorio porque
+          cambia por entorno y no por aplicacion.
+        type: string
+        required: false
+        default: ''
+      public-path:
+        description: >-
+          Path por el que responde esta aplicacion dentro de ese host. Vacio no
+          publica nada. Lo declara el perfil, porque es forma de la aplicacion.
+        type: string
+        required: false
+        default: ''
+      ingress-class:
+        description: ingressClassName del controlador que publica el host.
+        type: string
+        required: false
+        default: ''
       health-path:
         type: string
         required: false
@@ -451,6 +472,9 @@ jobs:
       extra-env: ${{ fromJSON(needs.prepare.outputs.config)['extra-env'] }}
       service-name: ${{ fromJSON(needs.prepare.outputs.config)['service-name'] }}
       service-port: ${{ fromJSON(needs.prepare.outputs.config)['service-port'] }}
+      public-path: ${{ fromJSON(needs.prepare.outputs.config)['public-path'] }}
+      public-host: ${{ inputs.public-host }}
+      ingress-class: ${{ inputs.ingress-class }}
       health-path: ${{ fromJSON(needs.prepare.outputs.config)['health-path'] }}
       root-path: ${{ fromJSON(needs.prepare.outputs.config)['root-path'] }}
       expected-root-body: ${{ fromJSON(needs.prepare.outputs.config)['expected-root-body'] }}

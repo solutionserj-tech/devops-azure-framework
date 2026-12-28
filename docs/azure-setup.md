@@ -141,14 +141,29 @@ Uno **por consumidor**, y no uno compartido: es el único sitio del clúster don
 puede escribir, así que compartirlo deja que el CD de un repositorio borre lo que despliega el
 de al lado (D-056).
 
+Con Terraform esto ya **no se hace a mano**. Lo crea la segunda raíz, que lee los nombres de la
+primera:
+
+```bash
+cd terraform/tenancy
+terraform init
+terraform apply
+```
+
+Si el namespace ya existía —porque se creó a mano antes—, se adopta en vez de recrearse:
+`adopt_existing_namespaces = ["<namespace>"]` en el primer `apply` y vacía después. Los detalles
+están en [`terraform/tenancy/README.md`](../terraform/tenancy/README.md).
+
+A mano, sin Terraform:
+
 ```bash
 az aks get-credentials -n "$AKS_CLUSTER" -g "$RESOURCE_GROUP" --overwrite-existing
 kubectl create namespace "$AKS_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-Este paso es del operador y no del pipeline. No es una preferencia: `RBAC Writer` está acotado
-a un namespace que ya existe, y crear namespaces es permiso de ámbito de clúster. Con
-`terraform/`, los nombres salen de `terraform output consumer_namespaces`.
+En ambos casos el paso es del operador y no del pipeline. No es una preferencia: `RBAC Writer`
+está acotado a un namespace que ya existe, y crear namespaces es permiso de ámbito de clúster.
+Con `terraform/`, los nombres salen de `terraform output consumer_namespaces`.
 
 ## 4. Variables y secretos del repositorio consumidor
 

@@ -1,0 +1,24 @@
+# Copia a terraform.tfvars y rellena. terraform.tfvars esta en .gitignore:
+# no contiene secretos, pero si la topologia del tenant.
+#
+# El token de ngrok NO va aqui. Va por entorno:
+#   $env:TF_VAR_ngrok_access_token = "<token>"   (PowerShell)
+#   export TF_VAR_ngrok_access_token="<token>"   (bash)
+
+# ---- Que cluster ----
+# Los tres salen de `terraform output` en la raiz de al lado.
+subscription_id     = "00000000-0000-0000-0000-000000000000"
+resource_group_name = "rg-mibanco-devsecops"
+aks_cluster_name    = "aks-mibanco-devsecops"
+
+# ---- Namespaces que ya existian ----
+# Solo para el PRIMER apply. Terraform los importa en vez de crearlos; dejarlos
+# puestos despues hace fallar el siguiente apply. Vaciala en cuanto el import
+# pase.
+#
+# adopt_existing_namespaces = ["mibanco-devsecops"]
+adopt_existing_namespaces = []
+
+# ---- Exposicion publica ----
+# En false esta raiz solo gestiona namespaces y no hace falta ningun token.
+install_ngrok_operator = false

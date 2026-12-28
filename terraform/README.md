@@ -163,6 +163,11 @@ namespace en el clúster** antes del primer despliegue. Mientras el `apply` no
 corra, la identidad no existe en Azure y su `client_id` sale como
 `(known after apply)`.
 
+El namespace ya no se crea a mano: lo crea la segunda raíz,
+[`terraform/tenancy/`](tenancy/README.md), leyendo esta misma salida. Lo que no
+cambia es el orden —primero esta raíz, luego aquella—, porque aquella necesita
+que el clúster exista para poder autenticarse contra él (D-058).
+
 ### Las dos credenciales federadas no son redundancia
 
 `reusable-acr-publish.yml` corre **sin** `environment:` y su token lleva el subject de la rama.
@@ -254,13 +259,16 @@ Queda fuera todo lo que no hace falta para demostrar el pipeline:
 - **Private link y firewall del ACR.** Requieren SKU Premium y una red propia.
 - **Log Analytics, Container Insights, alertas.** Observabilidad es otro trabajo.
 - **Key Vault.** No hay ningún secreto que guardar: ese es el punto de OIDC.
-- **Los namespaces de Kubernetes.** Los crea el operador a mano, con el comando de
-  [`docs/azure-setup.md`](../docs/azure-setup.md). **No los crea el pipeline**, aunque este
-  documento lo afirmó hasta D-056: no puede, porque *RBAC Writer* está acotado a un namespace
-  que ya existe y crear namespaces es permiso de ámbito de clúster. Dárselo sería ampliar
-  privilegio justo donde D-042 se niega. Traerlos a Terraform obligaría a configurar el
-  proveedor de Kubernetes con credenciales del clúster que este mismo código está creando, y
-  además a que el operador tenga un rol RBAC sobre el clúster, que hoy no tiene.
+- **Los namespaces de Kubernetes.** Los crea la segunda raíz,
+  [`terraform/tenancy/`](tenancy/README.md), no esta (D-058). **No los crea el pipeline**,
+  aunque este documento lo afirmó hasta D-056: no puede, porque *RBAC Writer* está acotado a un
+  namespace que ya existe y crear namespaces es permiso de ámbito de clúster. Dárselo sería
+  ampliar privilegio justo donde D-042 se niega. Y no caben aquí porque configurar el proveedor
+  de Kubernetes con credenciales del clúster que este mismo código está creando deja un `plan`
+  que no se puede resolver antes del primer `apply`.
+- **Cualquier cosa que viva dentro del clúster.** Namespaces, operadores, exposición pública:
+  todo eso es [`terraform/tenancy/`](tenancy/README.md). Esta raíz llega hasta el borde del
+  clúster y no entra.
 - **Estado remoto.** Está comentado en [`versions.tf`](versions.tf). Para un operador, el
   estado local es una pieza menos; en cuanto sean dos, hace falta bloqueo.
 - **Pool de nodos de usuario.** Un solo pool `system` sostiene la carga del reto.
