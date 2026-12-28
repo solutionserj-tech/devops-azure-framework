@@ -161,6 +161,13 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet pyyaml
           python3 scripts/verify-rendered-manifests.py "$DIR" --app-name check-defaults
 
+          # Sin host ni path no se publica nada. Que este fichero no exista es
+          # el control: lo contrario seria exponer en publico por defecto.
+          if [ -f "$DIR/ingress.yaml" ]; then
+            echo "::error::sin public-host ni public-path no deberia renderizarse ingress.yaml"
+            exit 1
+          fi
+
       - name: Renderizar con valores propios y extra-env
         id: custom
         uses: ./.github/actions/k8s-manifests
@@ -174,6 +181,9 @@ jobs:
           health-path: /healthz
           component: worker
           part-of: suite-de-pruebas
+          public-host: ejemplo.invalid
+          public-path: /custom
+          ingress-class: nginx
           extra-env: |
             SERVICE_NAME=check-custom
             # un comentario que debe ignorarse
@@ -188,6 +198,16 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/verify-rendered-manifests.py "$DIR" --app-name check-custom
+
+          # El Ingress solo se renderiza con host y path. Aqui hay los dos, asi
+          # que tiene que existir; en el caso por defecto, que no los trae, NO
+          # puede existir: no exponer nada sigue siendo el comportamiento por
+          # defecto, y una plantilla que se colara publicaria una aplicacion sin
+          # que nadie lo hubiera pedido (D-057).
+          test -f "$DIR/ingress.yaml" || {
+            echo "::error::con public-host y public-path deberia haberse renderizado ingress.yaml"
+            exit 1
+          }
 
           # Los inputs tienen que haber llegado al manifiesto, y un valor con
           # dos puntos y comillas no puede romper el YAML ni perderse.

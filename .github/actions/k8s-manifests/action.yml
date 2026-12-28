@@ -27,6 +27,27 @@ inputs:
     description: Puerto que publica el Service.
     required: false
     default: '80'
+  public-host:
+    description: >-
+      Host publico por el que se llega a la aplicacion. Vacio -lo normal- no
+      renderiza Ingress y el Service se queda ClusterIP. Es coordenada de
+      despliegue y no forma de la aplicacion: cambia por entorno, asi que viene
+      de vars del repositorio y no del perfil.
+    required: false
+    default: ''
+  public-path:
+    description: >-
+      Path por el que responde esta aplicacion dentro de ese host, p.ej. /node.
+      Vacio no renderiza Ingress. Esto SI es forma de la aplicacion -la declara
+      su perfil-, porque es parte de su contrato con quien la llama.
+    required: false
+    default: ''
+  ingress-class:
+    description: >-
+      ingressClassName del controlador que publica el host. Solo se usa si hay
+      Ingress que renderizar.
+    required: false
+    default: ''
   replicas:
     description: Numero de replicas del Deployment.
     required: false
@@ -127,6 +148,9 @@ runs:
         APP_COMPONENT: ${{ inputs.component }}
         IN_PART_OF: ${{ inputs.part-of }}
         IN_SERVICE_NAME: ${{ inputs.service-name }}
+        PUBLIC_HOST: ${{ inputs.public-host }}
+        PUBLIC_PATH: ${{ inputs.public-path }}
+        IN_INGRESS_CLASS: ${{ inputs.ingress-class }}
         APP_VERSION: ${{ inputs.app-version }}
         IMAGE_REF: ${{ inputs.image-ref }}
         CONTAINER_PORT: ${{ inputs.container-port }}
@@ -162,11 +186,36 @@ runs:
         # plantilla. Las comillas simples son intencionadas, porque envsubst
         # espera los nombres literales y no sus valores.
         # shellcheck disable=SC2016
-        vars='${APP_NAME} ${APP_COMPONENT} ${APP_PART_OF} ${APP_VERSION} ${COMMIT_SHA} ${IMAGE_REF} ${IMAGE_DIGEST} ${RUN_URL} ${DEPLOYED_AT} ${DEPLOYED_BY} ${REPLICAS} ${GRACE_PERIOD} ${CONTAINER_PORT} ${CPU_REQUEST} ${MEMORY_REQUEST} ${CPU_LIMIT} ${MEMORY_LIMIT} ${HEALTH_PATH} ${SERVICE_NAME} ${SERVICE_PORT}'
+        vars='${APP_NAME} ${APP_COMPONENT} ${APP_PART_OF} ${APP_VERSION} ${COMMIT_SHA} ${IMAGE_REF} ${IMAGE_DIGEST} ${RUN_URL} ${DEPLOYED_AT} ${DEPLOYED_BY} ${REPLICAS} ${GRACE_PERIOD} ${CONTAINER_PORT} ${CPU_REQUEST} ${MEMORY_REQUEST} ${CPU_LIMIT} ${MEMORY_LIMIT} ${HEALTH_PATH} ${SERVICE_NAME} ${SERVICE_PORT} ${PUBLIC_HOST} ${PUBLIC_PATH} ${INGRESS_CLASS}'
 
         for name in deployment service; do
           envsubst "$vars" < "${ACTION_PATH}/templates/${name}.yaml" > "${out}/${name}.yaml"
         done
+
+        # El Ingress solo existe si hay las dos mitades: el host, que lo pone el
+        # despliegue, y el path, que lo declara la aplicacion. Con una sola el
+        # manifiesto quedaria a medias -un host sin ruta, o una ruta sin donde-,
+        # y `kubectl apply` lo aceptaria igual: mejor no escribirlo.
+        if [ -n "$PUBLIC_HOST" ] && [ -n "$PUBLIC_PATH" ]; then
+          case "$PUBLIC_PATH" in
+            /*) ;;
+            *)
+              echo "::error::public-path tiene que empezar por /, recibido: ${PUBLIC_PATH}"
+              exit 1
+              ;;
+          esac
+          # Sin clase, el cluster aplica la IngressClass marcada por defecto. Si
+          # no hay ninguna, el Ingress se queda sin controlador y sin publicar:
+          # se avisa aqui y no se falla, porque el despliegue en si es correcto.
+          export INGRESS_CLASS="$IN_INGRESS_CLASS"
+          if [ -z "$INGRESS_CLASS" ]; then
+            echo "::warning::sin ingress-class: el Ingress quedara a la IngressClass por defecto del cluster, si la hay"
+          fi
+          envsubst "$vars" < "${ACTION_PATH}/templates/ingress.yaml" > "${out}/ingress.yaml"
+          echo "Ingress renderizado: ${PUBLIC_HOST}${PUBLIC_PATH} -> ${SERVICE_NAME}:${SERVICE_PORT}"
+        else
+          echo "Sin Ingress: no se expone nada en publico (host='${PUBLIC_HOST}' path='${PUBLIC_PATH}')."
+        fi
 
         # Variables propias de la aplicacion. Se anaden con yq y strenv() para
         # que un valor con comillas, dos puntos o saltos no rompa el YAML ni

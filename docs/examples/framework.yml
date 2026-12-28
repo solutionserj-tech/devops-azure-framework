@@ -1,4 +1,4 @@
-# Perfil declarativo del framework: las 48 claves, con su valor por defecto.
+# Perfil declarativo del framework: las 49 claves, con su valor por defecto.
 #
 # Copiar esto entero NO es la idea. Un perfil real declara solo lo que se
 # aparta del defecto; el resto lo pone el framework. El perfil del consumidor
@@ -63,6 +63,21 @@ service:
   health-path: /health
   root-path: /
   expected-root-body: Hola Mibanco Challenge
+
+  # Path por el que esta aplicacion responde cuando se publica, p.ej. `/node`.
+  # Vacio -el valor por defecto- no publica nada: no se renderiza Ingress y el
+  # Service se queda ClusterIP.
+  #
+  # Aqui se declara QUE se expone, no CON QUE: el host y el controlador que lo
+  # traducen en una URL publica los pone la plataforma, con `public-host` e
+  # `ingress-class` desde `vars` del repositorio. Cambiar de mecanismo -de un
+  # tunel a un Ingress de verdad, o al reves- no toca este fichero (D-057).
+  #
+  # Ojo con el prefijo: el controlador reenvia el path tal cual salvo que se le
+  # diga lo contrario, asi que `/node/health` llega a la aplicacion como
+  # `/node/health`. O la aplicacion sabe servir bajo su prefijo, o quien publica
+  # tiene que reescribirlo.
+  public-path: ''
 
 # Lo que pide al cluster. Cantidades de Kubernetes: `500m`, `256Mi`.
 resources:

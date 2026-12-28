@@ -331,6 +331,14 @@ rollout, ejecuta smoke tests y, ante fallo, hace rollback automático y re-verif
 | `expected-root-body` | string | no | `Hola Mibanco Challenge` | Texto esperado en `GET /`. |
 | `service-name` | string | no | `""` | Service para el port-forward; vacío = `deployment/<deployment-name>`. |
 | `service-port` | number | no | `80` | Puerto del Service. |
+| `public-path` | string | no | `''` | Path por el que la aplicación responde cuando se publica, p.ej. `/node`. Lo declara el **perfil**: es forma. Vacío no publica nada. |
+| `public-host` | string | no | `''` | Host público. Es **coordenada**: sale de `vars` del repositorio, no del perfil. Vacío no publica nada. |
+| `ingress-class` | string | no | `''` | `ingressClassName` del controlador que publica el host. |
+
+> **Las dos mitades hacen falta.** Con host y path se renderiza un `Ingress` estándar y se aplica
+> con el resto; con una sola, o con ninguna, no se escribe ningún `Ingress` y el `Service` se queda
+> `ClusterIP`. No exponer nada sigue siendo el comportamiento por defecto, y lo comprueba
+> `framework-checks.yml` en los dos sentidos (D-057).
 | `rollout-timeout` | string | no | `180s` | Timeout de `kubectl rollout status`. |
 | `smoke-retries` | number | no | `5` | Reintentos del smoke test (fallo transitorio de port-forward). |
 | `rollback-on-failure` | boolean | no | `true` | Rollback automático si el rollout o el smoke test fallan. |
@@ -468,7 +476,7 @@ un `replicas: 0`, un `health-path` sin barra inicial o un `cpu-request` mayor qu
 pasan la resolución del `uses:` y fallan mucho después (R-025). El perfil se valida entero antes de
 construir nada. La referencia completa está en
 [`.github/actions/resolve-profile/README.md`](../.github/actions/resolve-profile/README.md), y hay
-un perfil comentado con las 48 claves en
+un perfil comentado con las 49 claves en
 [`docs/examples/framework.yml`](examples/framework.yml).
 
 **El perfil manda clave a clave**, así que una migración puede hacerse por partes, y sin perfil todo

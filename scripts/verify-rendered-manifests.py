@@ -54,9 +54,31 @@ def main():
 
     check('existe el Deployment', 'Deployment' in docs)
     check('existe el Service', 'Service' in docs)
+
     if failures:
         print('\nNo se puede continuar sin ambos manifiestos.')
         return 1
+
+    # El Ingress es opcional: solo se renderiza si el despliegue trae host y la
+    # aplicacion declara path. Cuando esta, se comprueba que apunta al Service
+    # que existe y no a un nombre inventado, que es el fallo que dejaria un path
+    # publico devolviendo 503 sin que nada falle en el despliegue.
+    if 'Ingress' in docs:
+        ing = docs['Ingress']
+        rules = (ing.get('spec') or {}).get('rules') or []
+        paths = rules[0].get('http', {}).get('paths', []) if rules else []
+        backend = paths[0].get('backend', {}).get('service', {}) if paths else {}
+        svc = docs.get('Service') or {}
+        check('el Ingress declara host', bool(rules and rules[0].get('host')))
+        check('el Ingress declara un path absoluto',
+              bool(paths) and str(paths[0].get('path', '')).startswith('/'),
+              str(paths[0].get('path')) if paths else '(sin paths)')
+        check('el Ingress apunta al Service renderizado',
+              backend.get('name') == (svc.get('metadata') or {}).get('name'),
+              '%s != %s' % (backend.get('name'), (svc.get('metadata') or {}).get('name')))
+        check('el Ingress apunta al puerto del Service',
+              backend.get('port', {}).get('number')
+              == ((svc.get('spec') or {}).get('ports') or [{}])[0].get('port'))
 
     dep = docs['Deployment']
     svc = docs['Service']

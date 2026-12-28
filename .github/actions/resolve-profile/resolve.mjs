@@ -68,6 +68,11 @@ const SPEC = [
   ['service.port', 'service-port', 'port'],
   ['service.health-path', 'health-path', 'path'],
   ['service.root-path', 'root-path', 'path'],
+  // Por donde responde la aplicacion cuando se publica. Es forma y no
+  // coordenada: el path forma parte de su contrato con quien la llama, y la
+  // aplicacion tiene que saberlo para construir sus propias URL. Con QUE se
+  // publica -el host y el controlador- si es coordenada, y va mas abajo.
+  ['service.public-path', 'public-path', 'path'],
   ['service.expected-root-body', 'expected-root-body', 'string'],
 
   // --- resources ---
@@ -108,7 +113,7 @@ const SPEC = [
 const INVOCATION_ONLY = [
   'skip-ci', 'image-tag', 'additional-tags', 'acr-name', 'environment',
   'aks-cluster', 'resource-group', 'namespace', 'deployment-name', 'runs-on',
-  'profile',
+  'profile', 'public-host', 'ingress-class',
 ];
 
 // --- Utilidades -------------------------------------------------------------
@@ -434,7 +439,7 @@ function writeSummary({ profilePath, usedProfile, fromProfile, errors: errs }) {
   if (!path) return;
   const lines = ['## Perfil del consumidor', ''];
   if (!usedProfile) {
-    lines.push('Sin perfil declarativo: los 48 valores de forma salen de los inputs del `with:`.',
+    lines.push('Sin perfil declarativo: los 49 valores de forma salen de los inputs del `with:`.',
       'Migrar a un perfil los deja en un fichero con esquema, comprobado entero antes de construir (P-018).');
   } else if (errs.length > 0) {
     lines.push(`\`${profilePath}\` **no valida**. ${errs.length} problema(s):`, '');

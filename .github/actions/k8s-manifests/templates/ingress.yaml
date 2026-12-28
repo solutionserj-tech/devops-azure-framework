@@ -1,0 +1,41 @@
+# Plantilla de Ingress PROPIEDAD DEL FRAMEWORK.
+#
+# Se renderiza SOLO cuando el despliegue trae un host publico y la aplicacion
+# declara en su perfil el path por el que responde. Sin las dos cosas no se
+# escribe este fichero, y el Service se queda ClusterIP como hasta ahora: no
+# exponer nada sigue siendo el comportamiento por defecto.
+#
+# Es un `Ingress` estandar y no el recurso propio de ningun proveedor a
+# proposito. El consumidor declara QUE expone -un path- y no CON QUE se expone;
+# quien traduce esto en una URL publica es el controlador que haya instalado la
+# plataforma, y cambiarlo no toca ni un fichero del repositorio consumidor
+# (D-057).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ${APP_NAME}
+  labels:
+    app.kubernetes.io/name: ${APP_NAME}
+    app.kubernetes.io/part-of: ${APP_PART_OF}
+    app.kubernetes.io/managed-by: github-actions
+  annotations:
+    # La misma trazabilidad que el Deployment: quien lo publico y desde que
+    # commit. Un path publico que aparece sin que nadie sepa de donde sale es
+    # justo lo que no queremos.
+    framework.devops/commit: ${COMMIT_SHA}
+    framework.devops/run-url: ${RUN_URL}
+    framework.devops/deployed-at: ${DEPLOYED_AT}
+    framework.devops/deployed-by: ${DEPLOYED_BY}
+spec:
+  ingressClassName: ${INGRESS_CLASS}
+  rules:
+    - host: ${PUBLIC_HOST}
+      http:
+        paths:
+          - path: ${PUBLIC_PATH}
+            pathType: Prefix
+            backend:
+              service:
+                name: ${SERVICE_NAME}
+                port:
+                  number: ${SERVICE_PORT}

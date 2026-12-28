@@ -7,7 +7,7 @@ La invocan tres workflows, y conviene saber dónde para leer bien lo de abajo:
 
 | Quién | Dónde | Qué toma del perfil |
 | --- | --- | --- |
-| `reusable-release.yml` | job `prepare` | Las 48 claves, que reenvía a sus cuatro etapas |
+| `reusable-release.yml` | job `prepare` | Las 49 claves, que reenvía a sus cuatro etapas |
 | `reusable-ci.yml` | job `resolve` | Las 13 de runtime, cobertura y umbral |
 | `reusable-security-gates.yml` | paso del job `gates` | `checks.exceptions-path` |
 
@@ -93,7 +93,7 @@ justo el fallo que esto existe para evitar.
 
 ## Qué cubre el perfil, y qué no
 
-Las **48 claves de forma** de la aplicación: cómo se construye, qué expone, qué
+Las **49 claves de forma** de la aplicación: cómo se construye, qué expone, qué
 recursos pide, qué comprobaciones pasa. La especificación completa es la tabla
 `SPEC` de [`resolve.mjs`](resolve.mjs), y `scripts/validate-contracts.mjs`
 comprueba en cada PR que esa tabla y lo que el orquestador reenvía no se

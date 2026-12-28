@@ -35,6 +35,7 @@ const INPUTS = {
   'service-name': '',
   'health-path': '/health',
   'root-path': '/',
+  'public-path': '',
   'expected-root-body': 'Hola Mibanco Challenge',
   replicas: '2',
   'cpu-request': '50m',
@@ -336,4 +337,33 @@ test('a quien si declara `image-name` se le sigue exigiendo', () => {
   });
   assert.equal(status, 1);
   assert.match(stderr, /No hay nombre de imagen/);
+});
+
+// --- Lo que se publica es forma; con que se publica, coordenada (D-057) ------
+
+test('el path publico sale del perfil, y sin el no se publica nada', () => {
+  // Las dos mitades viven en sitios distintos a proposito: el path lo declara
+  // la aplicacion -forma parte de su contrato con quien la llama- y el host lo
+  // pone el despliegue. La composite solo renderiza Ingress cuando tiene las
+  // dos, asi que un perfil que no declara nada deja el valor vacio y el Service
+  // se queda ClusterIP, que es el comportamiento de siempre.
+  const sin = run({ profile: perfil({}) });
+  assert.equal(sin.status, 0);
+  assert.equal(sin.config['public-path'], '', 'sin declararlo no se publica');
+
+  const con = run({ profile: perfil({ service: { 'public-path': '/node' } }) });
+  assert.equal(con.status, 0);
+  assert.equal(con.config['public-path'], '/node');
+});
+
+test('`public-host` no es una clave del perfil: es coordenada de despliegue', () => {
+  // Meter el host en un fichero versionado junto al codigo seria mover al
+  // repositorio algo que pertenece al entorno: el mismo commit se despliega en
+  // dos sitios con hosts distintos. El resolvedor tiene que rechazarlo, igual
+  // que rechaza `namespace` o `aks-cluster`.
+  const { status, stderr } = run({
+    profile: perfil({ service: { 'public-host': 'ejemplo.invalid' } }),
+  });
+  assert.equal(status, 1);
+  assert.match(stderr, /public-host/);
 });
