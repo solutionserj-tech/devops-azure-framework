@@ -359,6 +359,27 @@ function resolve(profile, inputs) {
       + 'necesita el mismo arranque del contenedor que el smoke.');
   }
 
+  // Si la aplicacion se expone bajo un prefijo, tiene que SERVIR bajo ese
+  // prefijo. Nadie reescribe la ruta: ni el Ingress del framework, ni el
+  // operador que lo traduce. Lo que el cliente pide es lo que llega al
+  // contenedor, asi que un `public-path: /py` con un `health-path: /health`
+  // significa que la sonda de Kubernetes acierta y el publico recibe un 404.
+  //
+  // Es el fallo que nada mas detecta: el Deployment arranca sano, el rollout
+  // termina en verde y el agujero solo se ve pidiendo la URL publica a mano.
+  const publicPath = config['public-path'];
+  if (publicPath && publicPath !== '/') {
+    const under = (p) => p === publicPath || p.startsWith(`${publicPath}/`);
+    for (const [key, where] of [['health-path', 'service.health-path'], ['root-path', 'service.root-path']]) {
+      const value = config[key];
+      if (value && !under(value)) {
+        fail(`\`service.public-path\` es \`${publicPath}\` pero \`${where}\` es \`${value}\`, que no cuelga de el. `
+          + 'Nadie reescribe la ruta entre el cliente y el contenedor: lo que se pide es lo que llega. '
+          + `Si la aplicacion sirve bajo \`${publicPath}\`, esta ruta tiene que empezar por \`${publicPath}/\`.`);
+      }
+    }
+  }
+
   return { config, fromProfile, usedProfile: true, errors };
 }
 

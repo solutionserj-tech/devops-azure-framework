@@ -331,7 +331,7 @@ rollout, ejecuta smoke tests y, ante fallo, hace rollback automático y re-verif
 | `expected-root-body` | string | no | `Hola Mibanco Challenge` | Texto esperado en `GET /`. |
 | `service-name` | string | no | `""` | Service para el port-forward; vacío = `deployment/<deployment-name>`. |
 | `service-port` | number | no | `80` | Puerto del Service. |
-| `public-path` | string | no | `''` | Path por el que la aplicación responde cuando se publica, p.ej. `/node`. Lo declara el **perfil**: es forma. Vacío no publica nada. |
+| `public-path` | string | no | `''` | Path por el que la aplicación responde cuando se publica, p.ej. `/node`. Lo declara el **perfil**: es forma. Vacío no publica nada. Si se declara, `health-path` y `root-path` tienen que colgar de él. |
 | `public-host` | string | no | `''` | Host público. Es **coordenada**: sale de `vars` del repositorio, no del perfil. Vacío no publica nada. |
 | `ingress-class` | string | no | `''` | `ingressClassName` del controlador que publica el host. |
 
@@ -339,6 +339,13 @@ rollout, ejecuta smoke tests y, ante fallo, hace rollback automático y re-verif
 > con el resto; con una sola, o con ninguna, no se escribe ningún `Ingress` y el `Service` se queda
 > `ClusterIP`. No exponer nada sigue siendo el comportamiento por defecto, y lo comprueba
 > `framework-checks.yml` en los dos sentidos (D-057).
+
+> **Nadie reescribe la ruta.** Ni el `Ingress` que renderiza el framework, ni el operador que lo
+> traduce en un túnel: lo que el cliente pide es lo que llega al contenedor. Así que declarar
+> `public-path: /node` significa que la aplicación **sirve** bajo `/node`, y `health-path` y
+> `root-path` tienen que colgar de ahí. Si no cuelgan, `resolve-profile` falla antes de construir
+> nada: el caso contrario —sonda verde contra `/health` y 404 en público— no lo detecta ningún otro
+> control, porque el `rollout` termina sano (D-059).
 | `rollout-timeout` | string | no | `180s` | Timeout de `kubectl rollout status`. |
 | `smoke-retries` | number | no | `5` | Reintentos del smoke test (fallo transitorio de port-forward). |
 | `rollback-on-failure` | boolean | no | `true` | Rollback automático si el rollout o el smoke test fallan. |
