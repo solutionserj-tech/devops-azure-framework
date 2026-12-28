@@ -4,7 +4,7 @@ Documento vivo exigido por la regla de trabajo 10 del plan de implementación.
 
 ## Versión publicada
 
-**`v1` → `v1.12.3`** (commit `9b856e3`, 2026-12-27). Al día: `git diff --name-only v1 origin/main -- '.github/workflows/reusable-*.yml' '.github/actions/' 'policies/'` sale vacío. El filtro no es `.github/workflows/` entero porque ahí viven también `framework-checks.yml` y `tool-pins-check.yml`, que son la CI propia y no los invoca nadie.
+**`v1` → `v1.13.0`** (commit `d8a2583`, 2026-12-28). Al día: `git diff --name-only v1 origin/main -- '.github/workflows/reusable-*.yml' '.github/actions/' 'policies/'` sale vacío. El filtro no es `.github/workflows/` entero porque ahí viven también `framework-checks.yml` y `tool-pins-check.yml`, que son la CI propia y no los invoca nadie.
 
 Aquí ya no se escribe **cuántos** commits hay. Ese número se quedaba desfasado en el mismo commit que lo escribía —el propio PR que lo actualizaba era un commit más—, hubo que corregirlo en el #25 y en el #26, y volvía a estar mal al escribir esto. Además no respondía a la pregunta: lo que decide si hay que mover el tag es el diff sobre las rutas consumibles, no el recuento. Ahora lo comprueba `framework-checks.yml` en cada ejecución y lo deja escrito en el resumen del job, avisando cuando `v1` se queda atrás. Un dato que se calcula no se desfasa.
 
