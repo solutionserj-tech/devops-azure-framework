@@ -81,8 +81,11 @@ El plan entonces dice `1 to import, 1 to add, 1 to change, 0 to destroy`: el
 que existía se importa y se le añaden las etiquetas, el que falta se crea, y no
 se destruye nada.
 
-**Vacía la variable en cuanto el `import` pase.** Si se queda puesta, el
-siguiente `apply` falla diciendo que Terraform ya gestiona ese objeto.
+Dejarla puesta después **no rompe nada**: Terraform ignora un bloque `import`
+cuyo destino ya está en el estado, y el siguiente `plan` sale `No changes`
+—comprobado el 2026-12-28, tras el `apply` real—. Aun así vacíala, porque lo que
+la variable dice es «esto todavía no está adoptado», y eso deja de ser cierto en
+cuanto el `import` pasa.
 
 ### Exponer en público
 
