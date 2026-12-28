@@ -38,25 +38,17 @@ module "kubernetes_cluster" {
   tags                   = local.common_tags
 }
 
-module "github_oidc_identity" {
-  source = "./modules/github_oidc_identity"
-
-  github_org         = var.github_org
-  github_repository  = var.github_repository
-  deploy_environment = var.deploy_environment
-  subject_prefix     = var.github_subject_prefix
-}
-
-# Va el ultimo a proposito: es el unico que necesita conocer a los tres
-# anteriores, y es la razon por la que las asignaciones de rol se componen desde
-# la raiz en vez de dentro de cada modulo. Un modulo que llama a otro deja de
-# poder sustituirse.
-# Identidades de los consumidores adicionales. Una instancia del MISMO modulo por
-# repositorio: no hay logica nueva, solo otra identidad con su propio par de
-# subjects. Con `additional_consumers` vacio no se crea nada.
-module "additional_consumer_identity" {
+# Identidades de los repositorios consumidores. Una instancia del MISMO modulo
+# por entrada del mapa: no hay logica nueva, solo otra identidad con su propio
+# par de subjects.
+#
+# Antes esto eran dos bloques -uno en singular para un consumidor distinguido y
+# un `for_each` para los demas- que hacian exactamente lo mismo con dos juegos de
+# variables. D-055 los unifico. Las direcciones del estado de lo que ya estaba
+# aplicado se conservan con los bloques de moved.tf.
+module "consumer_identity" {
   source   = "./modules/github_oidc_identity"
-  for_each = var.additional_consumers
+  for_each = var.consumers
 
   github_org         = var.github_org
   github_repository  = each.value.github_repository
@@ -64,21 +56,24 @@ module "additional_consumer_identity" {
   subject_prefix     = each.value.github_subject_prefix
 }
 
+# Va el ultimo a proposito: es el unico que necesita conocer a los tres
+# anteriores, y es la razon por la que las asignaciones de rol se componen desde
+# la raiz en vez de dentro de cada modulo. Un modulo que llama a otro deja de
+# poder sustituirse.
 module "access_control" {
   source = "./modules/access_control"
 
   container_registry_id = module.container_registry.id
   kubernetes_cluster_id = module.kubernetes_cluster.id
   kubernetes_namespace  = var.aks_namespace
-  pipeline_principal_id = module.github_oidc_identity.principal_id
   kubelet_principal_id  = module.kubernetes_cluster.kubelet_identity_principal_id
 
-  # Los consumidores adicionales reciben los tres roles del pipeline sobre el
-  # mismo registro, el mismo cluster y el mismo namespace. El cuarto rol
-  # -AcrPull del kubelet- NO se repite: es del cluster, no del repositorio, y
-  # asignarlo dos veces sobre el mismo principal y el mismo scope hace que Azure
-  # responda RoleAssignmentExists.
-  additional_pipeline_principal_ids = {
-    for key, identity in module.additional_consumer_identity : key => identity.principal_id
+  # Cada consumidor recibe los tres roles del pipeline sobre el mismo registro,
+  # el mismo cluster y el mismo namespace. El cuarto rol -AcrPull del kubelet- NO
+  # se reparte por consumidor: es del cluster, no del repositorio, y asignarlo
+  # dos veces sobre el mismo principal y el mismo scope hace que Azure responda
+  # RoleAssignmentExists.
+  pipeline_principal_ids = {
+    for key, identity in module.consumer_identity : key => identity.principal_id
   }
 }

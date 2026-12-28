@@ -6,31 +6,22 @@ locals {
 }
 
 locals {
-  # Vista unica de los consumidores: el principal y los de `additional_consumers`
-  # en el mismo mapa. Existe solo para las salidas y no crea, mueve ni renombra
-  # nada: `main.tf` sigue instanciando el modulo del principal por separado, y
-  # unificar tambien eso es P-022.
+  # Los consumidores indexados por REPOSITORIO, que es lo que se escribe en el
+  # comando de `gh` y lo que identifica al consumidor fuera de aqui. La clave del
+  # mapa manda donde manda: en las direcciones del estado y en los nombres de
+  # `granted_roles`; el repositorio manda en todo lo que sale hacia GitHub.
   #
-  # Se indexa por repositorio y no por la clave del mapa porque el repositorio es
-  # lo que se escribe en el comando de `gh`, y porque el principal no tiene clave.
-  # La clave sigue mandando donde mandaba: en los nombres de los recursos, en las
-  # direcciones del estado (D-045) y en `granted_roles`.
-  consumers = merge(
-    {
-      (var.github_repository) = {
-        deploy_environment = var.deploy_environment
-        client_id          = module.github_oidc_identity.client_id
-        federated_subjects = module.github_oidc_identity.federated_subjects
-      }
-    },
-    {
-      for key, consumer in var.additional_consumers : consumer.github_repository => {
-        deploy_environment = consumer.deploy_environment
-        client_id          = module.additional_consumer_identity[key].client_id
-        federated_subjects = module.additional_consumer_identity[key].federated_subjects
-      }
+  # Esto era una vista que juntaba dos sitios distintos -el consumidor principal
+  # y el mapa de adicionales- para que las salidas no tuvieran que saber que
+  # habia dos caminos. Desde D-055 hay uno solo, asi que esto ya solo cambia el
+  # indice.
+  consumers = {
+    for key, consumer in var.consumers : consumer.github_repository => {
+      deploy_environment = consumer.deploy_environment
+      client_id          = module.consumer_identity[key].client_id
+      federated_subjects = module.consumer_identity[key].federated_subjects
     }
-  )
+  }
 
   # Los comandos que configuran cada repositorio. Se generan por consumidor y no
   # para uno solo porque la version anterior solo emitia los del principal: la

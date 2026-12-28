@@ -15,19 +15,49 @@ acr_name = "<tu-acr>" # solo minusculas y digitos, sin guiones
 aks_cluster_name = "<tu-cluster>"
 aks_namespace    = "<tu-namespace>"
 
-# ---- Repositorio consumidor ----
-github_org        = "solutionserj-tech"
-github_repository = "mibanco-challenge-api"
+# ---- Repositorios consumidores ----
+# Un solo mapa, sin un consumidor principal aparte (D-055). Hace falta al menos
+# una entrada: el registro y el cluster existen para que alguien despliegue.
+#
+# Cada entrada crea su PROPIA identidad -application, service principal y las dos
+# credenciales federadas- mas las tres asignaciones de rol del pipeline sobre el
+# mismo registro, el mismo cluster y el mismo namespace. Hace falta una por
+# repositorio porque el subject del token de OIDC lleva dentro el repositorio,
+# asi que una credencial emitida para uno no sirve para otro.
+#
+# La clave del mapa entra en las direcciones del estado y en los nombres de
+# `granted_roles`: cambiarla recrea la identidad, y con ella el client_id que hay
+# que volver a poner en el secreto del repositorio. En Azure no entra en ningun
+# nombre.
+#
+# `deploy_environment` no tiene valor por defecto: tiene que ser identico al
+# nombre del Environment en GitHub (R-020).
+#
+# `github_subject_prefix` solo hace falta si el repositorio usa subjects
+# inmutables -por defecto en los creados desde el 15/07/2026-. Copia tal cual lo
+# que devuelva GitHub; no lo deduzcas:
+#   gh api repos/<org>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
+# Dejarlo vacio con un repositorio inmutable falla con AADSTS700213.
+github_org = "solutionserj-tech"
+
+consumers = {
+  node = {
+    github_repository     = "mibanco-challenge-api"
+    deploy_environment    = "production"
+    github_subject_prefix = "repo:miorg@123456/mirepo@7890123"
+  }
+
+  # Anadir una entrada NO basta: hay que aplicar. Mientras el apply no corra, la
+  # identidad no existe en Azure y su client_id sale como (known after apply).
+  # py = {
+  #   github_repository     = "mibanco-challenge-api-py"
+  #   deploy_environment    = "development"
+  #   github_subject_prefix = "repo:miorg@123456/mirepo-py@7890124"
+  # }
+}
 
 # ---- Opcionales, con el valor por defecto a la vista ----
 # acr_sku                    = "Basic"
-# deploy_environment         = "production"
-
-# Solo si el repositorio consumidor usa subjects inmutables -por defecto en los
-# creados desde el 15/07/2026-. Copia tal cual lo que devuelva GitHub:
-#   gh api repos/<org>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix
-# Dejarlo vacio con un repositorio inmutable falla con AADSTS700213.
-# github_subject_prefix      = "repo:miorg@123456/mirepo@7890123"
 # aks_node_count             = 2
 # aks_vm_size                = "Standard_B2s"
 # aks_kubernetes_version     = null  # null = la que elija AKS
@@ -35,23 +65,4 @@ github_repository = "mibanco-challenge-api"
 
 # tags = {
 #   proyecto = "<tu-proyecto>"
-# }
-
-# ---- Mas de un repositorio consumidor ----
-# Cada repositorio necesita su PROPIA identidad: el subject del token de OIDC
-# lleva dentro el repositorio, asi que una credencial emitida para uno no sirve
-# para otro. Cada entrada crea application, service principal, las dos
-# credenciales federadas y las tres asignaciones de rol del pipeline sobre el
-# mismo registro, el mismo cluster y el mismo namespace.
-#
-# La clave del mapa entra en las direcciones del estado: cambiarla recrea la
-# identidad, y con ella el client_id que hay que volver a poner en el secreto del
-# repositorio.
-#
-# additional_consumers = {
-#   py = {
-#     github_repository     = "mibanco-challenge-api-py"
-#     deploy_environment    = "development"
-#     github_subject_prefix = "repo:miorg@123456/mirepo-py@7890124"
-#   }
 # }

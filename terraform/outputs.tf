@@ -6,7 +6,7 @@
 # no publicar la topologia del tenant en cada log.
 
 # ---------------------------------------------------------------------------
-# Variables del repositorio consumidor
+# Variables de los repositorios consumidores
 # ---------------------------------------------------------------------------
 
 output "acr_name" {
@@ -34,22 +34,17 @@ output "aks_namespace" {
   value       = var.aks_namespace
 }
 
-output "deploy_environment" {
-  description = "vars.DEPLOY_ENVIRONMENT. Crea el Environment con este nombre exacto en GitHub."
-  value       = var.deploy_environment
+output "consumer_deploy_environments" {
+  description = "vars.DEPLOY_ENVIRONMENT de cada repositorio consumidor, indexado por repositorio. Crea en GitHub un Environment con ese nombre exacto: de el sale el subject de la segunda credencial federada (R-020)."
+  value       = { for repo, consumer in local.consumers : repo => consumer.deploy_environment }
 }
 
 # ---------------------------------------------------------------------------
-# Secrets del repositorio consumidor
+# Secrets de los repositorios consumidores
 # ---------------------------------------------------------------------------
-
-output "azure_client_id" {
-  description = "secrets.AZURE_CLIENT_ID del consumidor PRINCIPAL. Para los demas, `consumer_client_ids`: cada repositorio tiene su propia identidad (D-045) y escribirle el id de otra hace que su despliegue falle al autenticarse."
-  value       = module.github_oidc_identity.client_id
-}
 
 output "consumer_client_ids" {
-  description = "secrets.AZURE_CLIENT_ID de cada repositorio consumidor, el principal incluido, indexado por repositorio."
+  description = "secrets.AZURE_CLIENT_ID de cada repositorio consumidor, indexado por repositorio. Cada uno tiene su propia identidad (D-045): escribirle el id de otra hace que su despliegue falle al autenticarse."
   value       = { for repo, consumer in local.consumers : repo => consumer.client_id }
 }
 
@@ -76,13 +71,8 @@ output "kubernetes_version" {
   value       = module.kubernetes_cluster.kubernetes_version
 }
 
-output "federated_subjects" {
-  description = "Los `subject` registrados en Entra ID para el consumidor PRINCIPAL. Comparalos con el `sub` del token de GitHub cuando la autenticacion falle con AADSTS700213."
-  value       = module.github_oidc_identity.federated_subjects
-}
-
 output "consumer_federated_subjects" {
-  description = "Lo mismo para cada repositorio consumidor, el principal incluido. Un AADSTS700213 en el segundo consumidor no se diagnostica con los subjects del primero."
+  description = "Los `subject` registrados en Entra ID para cada repositorio consumidor. Comparalos con el `sub` del token de GitHub cuando la autenticacion falle con AADSTS700213: los de un consumidor no diagnostican a otro."
   value       = { for repo, consumer in local.consumers : repo => consumer.federated_subjects }
 }
 
