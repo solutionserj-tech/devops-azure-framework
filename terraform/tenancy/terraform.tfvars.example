@@ -12,9 +12,9 @@ resource_group_name = "rg-mibanco-devsecops"
 aks_cluster_name    = "aks-mibanco-devsecops"
 
 # ---- Namespaces que ya existian ----
-# Solo para el PRIMER apply. Terraform los importa en vez de crearlos; dejarlos
-# puestos despues hace fallar el siguiente apply. Vaciala en cuanto el import
-# pase.
+# Para el PRIMER apply. Terraform los importa en vez de crearlos. Dejarlos
+# puestos despues no rompe nada, pero vaciala igual: esta lista afirma que esos
+# namespaces aun no estan adoptados.
 #
 # adopt_existing_namespaces = ["mibanco-devsecops"]
 adopt_existing_namespaces = []

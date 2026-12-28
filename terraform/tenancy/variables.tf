@@ -48,11 +48,12 @@ variable "infra_state_path" {
 variable "adopt_existing_namespaces" {
   description = <<-DESC
     Namespaces que YA existen en el cluster y hay que adoptar en vez de crear.
-    Solo para el primer `apply`: Terraform importa cada uno y luego, si siguen
-    aqui, el siguiente `apply` falla diciendo que ya los gestiona. Vaciala en
-    cuanto el import pase. Existe porque `mibanco-devsecops` se creo a mano
-    antes que esta raiz y borrarlo y rehacerlo tiraria el Deployment de Node que
-    corre dentro.
+    Para el primer `apply`: Terraform los importa en vez de crearlos. Dejarlos
+    aqui despues no rompe nada -Terraform ignora un `import` cuyo destino ya
+    esta en el estado-, pero vaciala igual: lo que esta lista afirma es que esos
+    namespaces todavia no estan adoptados. Existe porque `mibanco-devsecops` se
+    creo a mano antes que esta raiz y borrarlo y rehacerlo tiraria el Deployment
+    de Node que corre dentro.
   DESC
   type        = set(string)
   default     = []
