@@ -73,10 +73,19 @@ service:
   # `ingress-class` desde `vars` del repositorio. Cambiar de mecanismo -de un
   # tunel a un Ingress de verdad, o al reves- no toca este fichero (D-057).
   #
-  # Ojo con el prefijo: el controlador reenvia el path tal cual salvo que se le
-  # diga lo contrario, asi que `/node/health` llega a la aplicacion como
-  # `/node/health`. O la aplicacion sabe servir bajo su prefijo, o quien publica
-  # tiene que reescribirlo.
+  # NADIE reescribe la ruta: ni este Ingress ni el operador que lo traduce en un
+  # tunel. Lo que el cliente pide es lo que llega al contenedor. Asi que declarar
+  # `public-path: /node` significa que la aplicacion SIRVE bajo `/node`, y que
+  # `health-path` y `root-path` de arriba tienen que colgar de ahi:
+  #
+  #   public-path: /node
+  #   health-path: /node/health
+  #   root-path:   /node/
+  #
+  # Si no cuelgan, `resolve-profile` falla antes de construir nada. Es el unico
+  # control que lo ve: con el `health-path` por defecto la sonda de Kubernetes
+  # acierta, el rollout termina en verde, y el 404 solo aparece pidiendo la URL
+  # publica a mano (D-059).
   public-path: ''
 
 # Lo que pide al cluster. Cantidades de Kubernetes: `500m`, `256Mi`.

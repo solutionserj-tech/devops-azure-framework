@@ -120,6 +120,11 @@ Entre valores, que es lo que ningún input puede hacer por su cuenta:
 - `cpu-request` mayor que `cpu-limit` → el pod no programa.
 - `checks.dast.enabled` con `checks.smoke.enabled` en `false` → el baseline de
   ZAP necesita el mismo arranque de contenedor que el smoke.
+- `service.public-path` declarado, con `service.health-path` o
+  `service.root-path` que **no cuelgan de él** → el público recibe un 404
+  mientras la sonda de Kubernetes acierta. Nadie reescribe la ruta entre el
+  cliente y el contenedor: lo que se pide es lo que llega. La comparación es por
+  segmento, así que `/py` no es prefijo de `/python/health`.
 
 Y **cualquier clave que la especificación no conozca es un error**. Es la
 comprobación que más trabajo ahorra: hoy un `relicas: 5` se descubre viendo dos

@@ -351,9 +351,46 @@ test('el path publico sale del perfil, y sin el no se publica nada', () => {
   assert.equal(sin.status, 0);
   assert.equal(sin.config['public-path'], '', 'sin declararlo no se publica');
 
-  const con = run({ profile: perfil({ service: { 'public-path': '/node' } }) });
+  const con = run({
+    profile: perfil({
+      service: { 'public-path': '/node', 'health-path': '/node/health', 'root-path': '/node/' },
+    }),
+  });
   assert.equal(con.status, 0);
   assert.equal(con.config['public-path'], '/node');
+});
+
+test('declarar un prefijo publico obliga a servir bajo el', () => {
+  // Nadie reescribe la ruta entre el cliente y el contenedor: ni el Ingress que
+  // renderiza el framework, ni el operador que lo traduce. Asi que un
+  // `public-path: /node` con el `health-path` por defecto significa que la
+  // sonda de Kubernetes acierta -pega al pod en /health- y el publico recibe un
+  // 404. El Deployment arranca sano y el rollout termina en verde: no hay nada
+  // mas que lo detecte.
+  const { status, stderr } = run({ profile: perfil({ service: { 'public-path': '/node' } }) });
+  assert.equal(status, 1);
+  assert.match(stderr, /health-path/);
+  assert.match(stderr, /lo que se pide es lo que llega/);
+});
+
+test('el prefijo se compara por segmento, no por texto', () => {
+  // `/py` es prefijo de la cadena `/python/health` y no lo es de la ruta. Si se
+  // comparara con un `startsWith` pelado, este perfil pasaria y el 404 volveria
+  // por la puerta de atras.
+  const { status, stderr } = run({
+    profile: perfil({
+      service: { 'public-path': '/py', 'health-path': '/python/health', 'root-path': '/py/' },
+    }),
+  });
+  assert.equal(status, 1);
+  assert.match(stderr, /health-path/);
+});
+
+test('`public-path: /` no obliga a nada: todo cuelga de la raiz', () => {
+  const { status, config } = run({ profile: perfil({ service: { 'public-path': '/' } }) });
+  assert.equal(status, 0);
+  assert.equal(config['public-path'], '/');
+  assert.equal(config['health-path'], '/health', 'el default sigue valiendo');
 });
 
 test('`public-host` no es una clave del perfil: es coordenada de despliegue', () => {
