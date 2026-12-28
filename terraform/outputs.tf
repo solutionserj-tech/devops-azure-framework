@@ -29,9 +29,9 @@ output "aks_resource_group" {
   value       = azurerm_resource_group.this.name
 }
 
-output "aks_namespace" {
-  description = "vars.AKS_NAMESPACE."
-  value       = var.aks_namespace
+output "consumer_namespaces" {
+  description = "vars.AKS_NAMESPACE de cada repositorio consumidor, indexado por repositorio. Crea cada namespace en el cluster antes del primer despliegue: no lo crea ni Terraform ni el pipeline (D-056)."
+  value       = { for repo, consumer in local.consumers : repo => consumer.namespace }
 }
 
 output "consumer_deploy_environments" {

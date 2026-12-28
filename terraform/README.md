@@ -103,7 +103,7 @@ Los módulos tampoco definen bloques `provider`: uno que lo hace deja de poder u
 | **Dos** credenciales federadas por consumidor | `github_oidc_identity` | Una por cada contexto que se autentica. Ver abajo. |
 | `AcrPush` sobre el ACR | `access_control` | Publicar. No `Contributor`: el pipeline no necesita borrar el registro. |
 | `Cluster User Role` sobre el AKS | `access_control` | Obtener kubeconfig de usuario. **No** es el rol de administrador. |
-| `RBAC Writer` acotado al namespace | `access_control` | Escribir, pero solo en un namespace, no en todo el clúster. |
+| `RBAC Writer` acotado al namespace **de su consumidor** | `access_control` | Escribir, pero solo en el namespace de ese consumidor: ni en todo el clúster ni en el de al lado. |
 | `AcrPull` para el kubelet | `access_control` | Equivale a `az aks update --attach-acr`. Los nodos descargan la imagen con su propia identidad, sin `imagePullSecrets`. |
 
 `terraform output granted_roles` imprime los cuatro permisos con su ámbito, para revisar el
@@ -119,7 +119,7 @@ caminos para conceder exactamente los mismos permisos. Ahora hay uno.
 
 Cada entrada crea **su propia identidad**: application, service principal y sus
 dos credenciales federadas, mas `AcrPush` sobre el registro, *Cluster User*
-sobre el cluster y *RBAC Writer* acotado al namespace.
+sobre el cluster y *RBAC Writer* acotado a **su** namespace.
 
 Hace falta una entrada por repositorio porque el `subject` del token lleva dentro
 el repositorio —y, en el formato inmutable, su ID numérico—: una credencial
@@ -151,7 +151,15 @@ falta para diagnosticar un `AADSTS700213` de un consumidor concreto (D-054). Las
 salidas que devolvían solo las del principal ya no existen: no quedaba un
 principal al que señalar.
 
-Añadir una entrada al mapa **no basta**: hay que aplicar. Mientras el `apply` no
+Cada consumidor tiene además **su propio namespace**, declarado en su entrada y
+distinto del de los demás: es el único sitio del clúster donde su pipeline puede
+escribir. Compartirlo era un agujero real y no un desorden —los dos pipelines
+tenían *RBAC Writer* sobre el mismo namespace, así que el CD de uno podía borrar
+el Deployment del otro—, y una validación de la raíz rechaza ahora que se
+repita (D-056). Los da `terraform output consumer_namespaces`.
+
+Añadir una entrada al mapa **no basta**: hay que aplicar, y hay que **crear el
+namespace en el clúster** antes del primer despliegue. Mientras el `apply` no
 corra, la identidad no existe en Azure y su `client_id` sale como
 `(known after apply)`.
 
@@ -246,8 +254,13 @@ Queda fuera todo lo que no hace falta para demostrar el pipeline:
 - **Private link y firewall del ACR.** Requieren SKU Premium y una red propia.
 - **Log Analytics, Container Insights, alertas.** Observabilidad es otro trabajo.
 - **Key Vault.** No hay ningún secreto que guardar: ese es el punto de OIDC.
-- **El namespace de Kubernetes.** Lo crea el pipeline. Traerlo aquí obligaría a configurar el
-  proveedor de Kubernetes con credenciales del clúster que este mismo código está creando.
+- **Los namespaces de Kubernetes.** Los crea el operador a mano, con el comando de
+  [`docs/azure-setup.md`](../docs/azure-setup.md). **No los crea el pipeline**, aunque este
+  documento lo afirmó hasta D-056: no puede, porque *RBAC Writer* está acotado a un namespace
+  que ya existe y crear namespaces es permiso de ámbito de clúster. Dárselo sería ampliar
+  privilegio justo donde D-042 se niega. Traerlos a Terraform obligaría a configurar el
+  proveedor de Kubernetes con credenciales del clúster que este mismo código está creando, y
+  además a que el operador tenga un rol RBAC sobre el clúster, que hoy no tiene.
 - **Estado remoto.** Está comentado en [`versions.tf`](versions.tf). Para un operador, el
   estado local es una pieza menos; en cuanto sean dos, hace falta bloqueo.
 - **Pool de nodos de usuario.** Un solo pool `system` sostiene la carga del reto.

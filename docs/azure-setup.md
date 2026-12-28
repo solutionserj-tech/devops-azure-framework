@@ -137,10 +137,18 @@ az aks update -n "$AKS_CLUSTER" -g "$RESOURCE_GROUP" --attach-acr "$ACR_NAME"
 
 ## 3. Namespace
 
+Uno **por consumidor**, y no uno compartido: es el único sitio del clúster donde su pipeline
+puede escribir, así que compartirlo deja que el CD de un repositorio borre lo que despliega el
+de al lado (D-056).
+
 ```bash
 az aks get-credentials -n "$AKS_CLUSTER" -g "$RESOURCE_GROUP" --overwrite-existing
 kubectl create namespace "$AKS_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
 ```
+
+Este paso es del operador y no del pipeline. No es una preferencia: `RBAC Writer` está acotado
+a un namespace que ya existe, y crear namespaces es permiso de ámbito de clúster. Con
+`terraform/`, los nombres salen de `terraform output consumer_namespaces`.
 
 ## 4. Variables y secretos del repositorio consumidor
 

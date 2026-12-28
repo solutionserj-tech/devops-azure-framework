@@ -18,6 +18,7 @@ locals {
   consumers = {
     for key, consumer in var.consumers : consumer.github_repository => {
       deploy_environment = consumer.deploy_environment
+      namespace          = consumer.namespace
       client_id          = module.consumer_identity[key].client_id
       federated_subjects = module.consumer_identity[key].federated_subjects
     }
@@ -37,7 +38,7 @@ locals {
       "gh variable set ACR_NAME           --repo ${var.github_org}/${repo} --body '${module.container_registry.name}'",
       "gh variable set AKS_CLUSTER        --repo ${var.github_org}/${repo} --body '${module.kubernetes_cluster.name}'",
       "gh variable set AKS_RESOURCE_GROUP --repo ${var.github_org}/${repo} --body '${azurerm_resource_group.this.name}'",
-      "gh variable set AKS_NAMESPACE      --repo ${var.github_org}/${repo} --body '${var.aks_namespace}'",
+      "gh variable set AKS_NAMESPACE      --repo ${var.github_org}/${repo} --body '${consumer.namespace}'",
       "gh variable set DEPLOY_ENVIRONMENT --repo ${var.github_org}/${repo} --body '${consumer.deploy_environment}'",
       "gh secret   set AZURE_CLIENT_ID       --repo ${var.github_org}/${repo} --body '${consumer.client_id}'",
       "gh secret   set AZURE_TENANT_ID       --repo ${var.github_org}/${repo} --body '${var.tenant_id}'",
