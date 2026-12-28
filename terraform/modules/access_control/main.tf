@@ -16,13 +16,13 @@ locals {
   # es cuestion de tiempo. Antes habia justo eso -una tabla fija para el pipeline
   # «principal» y otra generada para los demas-, y D-055 las fundio.
   pipeline_role_assignments = merge([
-    for key, principal_id in var.pipeline_principal_ids : {
+    for key, pipeline in var.pipelines : {
       # Publicar imagenes. AcrPush, no Contributor: el pipeline no necesita
       # borrar el registro ni cambiar su configuracion.
       "${key}_acr_push" = {
         scope        = var.container_registry_id
         role         = "AcrPush"
-        principal_id = principal_id
+        principal_id = pipeline.principal_id
       }
 
       # Obtener kubeconfig de usuario. NO es el rol de administrador del cluster:
@@ -31,15 +31,22 @@ locals {
       "${key}_aks_user" = {
         scope        = var.kubernetes_cluster_id
         role         = "Azure Kubernetes Service Cluster User Role"
-        principal_id = principal_id
+        principal_id = pipeline.principal_id
       }
 
-      # Escribir, pero solo dentro de un namespace. El scope lleva el namespace
-      # pegado al id del cluster; Azure no exige que el namespace exista todavia.
+      # Escribir, pero solo dentro de SU namespace. El scope lleva el namespace
+      # pegado al id del cluster; Azure no exige que el namespace exista todavia,
+      # asi que esta asignacion se puede crear antes que el namespace -y de hecho
+      # es lo que pasa: el namespace lo crea el operador a mano, porque crearlo
+      # es permiso de ambito de cluster y este rol no lo tiene-.
+      #
+      # Que el namespace sea de cada consumidor y no uno compartido es lo que
+      # hace que este rol signifique algo: con uno solo, los dos pipelines podian
+      # borrar los Deployments del otro (D-056).
       "${key}_aks_namespace_writer" = {
-        scope        = "${var.kubernetes_cluster_id}/namespaces/${var.kubernetes_namespace}"
+        scope        = "${var.kubernetes_cluster_id}/namespaces/${pipeline.namespace}"
         role         = "Azure Kubernetes Service RBAC Writer"
-        principal_id = principal_id
+        principal_id = pipeline.principal_id
       }
     }
   ]...)

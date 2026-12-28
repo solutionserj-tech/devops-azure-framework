@@ -57,10 +57,8 @@ variable "aks_cluster_name" {
   type        = string
 }
 
-variable "aks_namespace" {
-  description = "Namespace donde despliega el consumidor. Acota el permiso de escritura del service principal."
-  type        = string
-}
+# El namespace ya no es uno solo ni vive aqui: cada consumidor declara el suyo en
+# `consumers`. Ver D-056.
 
 variable "aks_node_count" {
   description = "Nodos del pool por defecto."
@@ -138,16 +136,28 @@ variable "consumers" {
     default silencioso es exactamente la trampa que describe R-020: el desajuste
     no se ve hasta que el despliegue falla con AADSTS700213.
 
+    `namespace` tampoco lo lleva, y ademas tiene que ser DISTINTO en cada
+    consumidor. Compartirlo es lo que hacia que *RBAC Writer* de uno alcanzara a
+    los Deployments del otro: no es un detalle de orden, es que el pipeline de un
+    repositorio podia borrar lo que habia desplegado el de al lado (D-056).
+
+    El namespace tiene que EXISTIR antes del primer despliegue, y no lo crea ni
+    Terraform ni el pipeline: crear namespaces es permiso de ambito de cluster y
+    *RBAC Writer* esta acotado a uno que ya existe. Lo crea el operador, con el
+    comando que esta en docs/azure-setup.md.
+
     Ejemplo:
       consumers = {
         node = {
           github_repository     = "mibanco-challenge-api"
           deploy_environment    = "development"
+          namespace             = "mibanco-challenge-api"
           github_subject_prefix = "repo:miorg@123456/mirepo@7890123"
         }
         py = {
           github_repository     = "mibanco-challenge-api-py"
           deploy_environment    = "development"
+          namespace             = "mibanco-challenge-api-py"
           github_subject_prefix = "repo:miorg@123456/mirepo-py@7890124"
         }
       }
@@ -155,6 +165,11 @@ variable "consumers" {
   type = map(object({
     github_repository  = string
     deploy_environment = string
+
+    # El namespace de Kubernetes donde despliega, y el unico sitio del cluster
+    # sobre el que su pipeline tiene *RBAC Writer*. Uno por consumidor: ver la
+    # validacion de abajo y D-056.
+    namespace = string
 
     # Vacio construye el clasico `repo:<org>/<repo>`. Rellenalo con lo que
     # devuelva GitHub cuando el repositorio use subjects inmutables (por defecto
@@ -186,6 +201,22 @@ variable "consumers" {
   validation {
     condition     = length(distinct([for c in var.consumers : c.github_repository])) == length(var.consumers)
     error_message = "Hay dos entradas con el mismo github_repository: deja solo una."
+  }
+
+  validation {
+    condition = alltrue([
+      for c in var.consumers : can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", c.namespace))
+    ])
+    error_message = "Cada namespace es una etiqueta RFC 1123: minusculas, digitos y guiones, sin empezar ni terminar en guion."
+  }
+
+  # Esta es la comprobacion que da sentido a D-056. Dos consumidores en el mismo
+  # namespace vuelven a tener *RBAC Writer* sobre los Deployments del otro, y el
+  # `plan` no lo diria: las dos asignaciones serian validas y distintas, con el
+  # mismo scope.
+  validation {
+    condition     = length(distinct([for c in var.consumers : c.namespace])) == length(var.consumers)
+    error_message = "Hay dos consumidores en el mismo namespace: el pipeline de uno podria borrar lo que despliega el otro. Dale un namespace propio a cada uno."
   }
 }
 

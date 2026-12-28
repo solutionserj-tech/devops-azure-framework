@@ -13,7 +13,6 @@ acr_name = "<tu-acr>" # solo minusculas y digitos, sin guiones
 
 # ---- Cluster de Kubernetes ----
 aks_cluster_name = "<tu-cluster>"
-aks_namespace    = "<tu-namespace>"
 
 # ---- Repositorios consumidores ----
 # Un solo mapa, sin un consumidor principal aparte (D-055). Hace falta al menos
@@ -33,6 +32,11 @@ aks_namespace    = "<tu-namespace>"
 # `deploy_environment` no tiene valor por defecto: tiene que ser identico al
 # nombre del Environment en GitHub (R-020).
 #
+# `namespace` tampoco, y ademas tiene que ser DISTINTO en cada consumidor: es el
+# unico sitio del cluster donde su pipeline puede escribir, y compartirlo deja
+# que uno borre lo que despliega el otro (D-056). Crealo en el cluster antes del
+# primer despliegue; no lo crea ni Terraform ni el pipeline.
+#
 # `github_subject_prefix` solo hace falta si el repositorio usa subjects
 # inmutables -por defecto en los creados desde el 15/07/2026-. Copia tal cual lo
 # que devuelva GitHub; no lo deduzcas:
@@ -44,6 +48,7 @@ consumers = {
   node = {
     github_repository     = "mibanco-challenge-api"
     deploy_environment    = "production"
+    namespace             = "mibanco-challenge-api"
     github_subject_prefix = "repo:miorg@123456/mirepo@7890123"
   }
 
@@ -52,6 +57,7 @@ consumers = {
   # py = {
   #   github_repository     = "mibanco-challenge-api-py"
   #   deploy_environment    = "development"
+  #   namespace             = "mibanco-challenge-api-py"
   #   github_subject_prefix = "repo:miorg@123456/mirepo-py@7890124"
   # }
 }

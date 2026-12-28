@@ -8,42 +8,42 @@ variable "kubernetes_cluster_id" {
   type        = string
 }
 
-variable "kubernetes_namespace" {
-  description = <<-EOT
-    Namespace al que queda acotado el permiso de escritura del pipeline. Es la
-    diferencia entre poder desplegar una aplicacion y poder escribir en todo el
-    cluster.
-  EOT
-  type        = string
-
-  validation {
-    condition     = can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.kubernetes_namespace))
-    error_message = "Un namespace de Kubernetes es una etiqueta RFC 1123: minusculas, digitos y guiones, sin empezar ni terminar en guion."
-  }
-}
-
 variable "kubelet_principal_id" {
   description = "Id de objeto de la identidad con la que los nodos del cluster descargan imagenes."
   type        = string
 }
 
-variable "pipeline_principal_ids" {
+variable "pipelines" {
   description = <<-EOT
-    Ids de objeto de los service principals con los que GitHub Actions publica y
-    despliega, indexados por la clave del consumidor. Cada uno recibe los mismos
-    tres roles: AcrPush sobre el registro, Cluster User sobre el cluster y RBAC
-    Writer acotado al namespace.
+    Los pipelines que publican y despliegan, indexados por la clave del
+    consumidor. De cada uno hacen falta dos cosas: el id de objeto de su service
+    principal y el namespace al que queda acotado su permiso de escritura.
 
     Es un mapa y no un principal suelto mas un mapa de «adicionales» porque los
     dos caminos concedian exactamente los mismos permisos por dos vias distintas
     (D-055). La clave entra en el nombre de la entrada de la tabla -`<clave>_acr_push`,
     que es como sale en `granted_roles`- y en la direccion del estado; no entra en
     ningun nombre de Azure.
+
+    El namespace viene por pipeline y no como una variable suelta del modulo
+    porque es la diferencia entre poder desplegar UNA aplicacion y poder escribir
+    donde despliega el de al lado (D-056). Que no se repita entre consumidores lo
+    comprueba la raiz, que es quien ve el mapa entero.
   EOT
-  type        = map(string)
+  type = map(object({
+    principal_id = string
+    namespace    = string
+  }))
 
   validation {
-    condition     = length(var.pipeline_principal_ids) > 0
-    error_message = "Sin ningun principal no hay nada que autorizar: estos permisos existen para que alguien despliegue."
+    condition     = length(var.pipelines) > 0
+    error_message = "Sin ningun pipeline no hay nada que autorizar: estos permisos existen para que alguien despliegue."
+  }
+
+  validation {
+    condition = alltrue([
+      for p in var.pipelines : can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", p.namespace))
+    ])
+    error_message = "Un namespace de Kubernetes es una etiqueta RFC 1123: minusculas, digitos y guiones, sin empezar ni terminar en guion."
   }
 }

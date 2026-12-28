@@ -65,15 +65,20 @@ module "access_control" {
 
   container_registry_id = module.container_registry.id
   kubernetes_cluster_id = module.kubernetes_cluster.id
-  kubernetes_namespace  = var.aks_namespace
   kubelet_principal_id  = module.kubernetes_cluster.kubelet_identity_principal_id
 
-  # Cada consumidor recibe los tres roles del pipeline sobre el mismo registro,
-  # el mismo cluster y el mismo namespace. El cuarto rol -AcrPull del kubelet- NO
-  # se reparte por consumidor: es del cluster, no del repositorio, y asignarlo
-  # dos veces sobre el mismo principal y el mismo scope hace que Azure responda
-  # RoleAssignmentExists.
-  pipeline_principal_ids = {
-    for key, identity in module.consumer_identity : key => identity.principal_id
+  # Cada consumidor recibe los tres roles del pipeline sobre el mismo registro y
+  # el mismo cluster, pero *RBAC Writer* va acotado a SU namespace y no a uno
+  # compartido: compartirlo dejaba al pipeline de un repositorio borrar lo que
+  # habia desplegado el de al lado (D-056).
+  #
+  # El cuarto rol -AcrPull del kubelet- NO se reparte por consumidor: es del
+  # cluster, no del repositorio, y asignarlo dos veces sobre el mismo principal y
+  # el mismo scope hace que Azure responda RoleAssignmentExists.
+  pipelines = {
+    for key, consumer in var.consumers : key => {
+      principal_id = module.consumer_identity[key].principal_id
+      namespace    = consumer.namespace
+    }
   }
 }
